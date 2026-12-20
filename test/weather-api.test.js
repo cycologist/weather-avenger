@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  API_SOURCES,
   createWeatherApiBridge,
   createWeatherApiClient,
   transformConsensusResponse,
@@ -186,17 +185,26 @@ test('converts hourly raw consensus samples into the daily UI forecast shape', (
   assert.equal(forecast.sources[2].error, 'Source failed or returned no usable forecast data');
 });
 
-test('bridge exposes API sources, catalog and persisted enable/delete state', async () => {
+test('bridge discovers API sources, catalog and persisted enable/delete state', async () => {
   const storage = memoryStorage();
+  const healthSources = [
+    { id: 'metno', name: 'MET Norway', url: 'https://www.met.no/' },
+    { id: 'brightsky', name: 'DWD MOSMIX via Bright Sky', url: 'https://brightsky.dev/' },
+    { id: 'gfs', name: 'NOAA GFS', url: 'https://www.ncep.noaa.gov/' },
+  ];
   const client = {
     baseUrl: 'http://localhost:3000',
-    health: async () => ({ status: 'ok' }),
+    health: async () => ({ status: 'ok', sources: healthSources }),
   };
   const bridge = createWeatherApiBridge({ client, storage });
 
   const initial = await bridge.handle('/api/sources');
-  assert.equal(initial.sources.length, API_SOURCES.length);
-  assert.ok(initial.sources.find((source) => source.id === 'metno').enabled);
+  assert.deepEqual(
+    initial.sources.map((source) => source.id),
+    ['metno', 'brightsky', 'gfs'],
+  );
+  assert.ok(initial.sources.every((source) => source.enabled));
+  assert.equal(initial.sources[0].name, 'MET Norway');
 
   const patched = await bridge.handle('/api/sources/metno', {
     method: 'PATCH',
@@ -206,19 +214,122 @@ test('bridge exposes API sources, catalog and persisted enable/delete state', as
   assert.deepEqual(bridge.enabledSourceIds().includes('metno'), false);
 
   const catalog = await bridge.handle('/api/catalog');
-  assert.equal(catalog.meta.matched, API_SOURCES.length);
-  assert.equal(catalog.entries[0].id, API_SOURCES[0].id);
+  assert.equal(catalog.meta.matched, healthSources.length);
+  assert.equal(catalog.meta.scanned, healthSources.length);
+  assert.equal(catalog.entries[0].id, 'metno');
 
-  const removed = await bridge.handle('/api/sources/ecmwf', { method: 'DELETE' });
-  assert.equal(removed.source.id, 'ecmwf');
-  assert.equal((await bridge.handle('/api/sources')).sources.some((s) => s.id === 'ecmwf'), false);
+  const removed = await bridge.handle('/api/sources/gfs', { method: 'DELETE' });
+  assert.equal(removed.source.id, 'gfs');
+  assert.equal((await bridge.handle('/api/sources')).sources.some((s) => s.id === 'gfs'), false);
+  assert.ok((await bridge.handle('/api/catalog')).entries.some((entry) => entry.id === 'gfs'));
 
   const added = await bridge.handle('/api/sources', {
     method: 'POST',
-    body: JSON.stringify({ catalogId: 'ecmwf' }),
+    body: JSON.stringify({ catalogId: 'gfs' }),
   });
-  assert.equal(added.source.id, 'ecmwf');
+  assert.equal(added.source.id, 'gfs');
   assert.equal(added.source.enabled, true);
+});
+
+test('bridge follows runtime API provider changes and uses all defaults by default', async () => {
+  const storage = memoryStorage();
+  let clock = new Date('2026-12-20T09:00:00Z').getTime();
+  let healthSources = [
+    { id: 'metno', name: 'MET Norway', url: 'https://www.met.no/' },
+    { id: 'gfs', name: 'NOAA GFS', url: 'https://www.ncep.noaa.gov/' },
+  ];
+  let consensusSources = null;
+  const client = {
+    baseUrl: 'http://localhost:3000',
+    health: async () => ({ status: 'ok', sources: healthSources }),
+    consensus: async ({ sources }) => {
+      consensusSources = sources;
+      return {
+        request: { generated_at: '2026-12-20T09:00:00Z' },
+        consensus: { hourly: [] },
+        sources: [],
+        raw_sources: {},
+      };
+    },
+  };
+  const bridge = createWeatherApiBridge({
+    client,
+    storage,
+    now: () => new Date(clock),
+  });
+
+  await bridge.handle('/api/sources');
+  await bridge.handle('/api/forecast?lat=52.52&lon=13.405');
+  assert.equal(consensusSources, null);
+
+  // The API enables a new provider, removes one, and reports richer metadata
+  // for another. A forced refresh should follow it without an app update.
+  healthSources = [
+    { id: 'gfs', name: 'NOAA GFS', url: 'https://www.ncep.noaa.gov/' },
+    { id: 'visualcrossing', name: 'Visual Crossing', url: 'https://www.visualcrossing.com/' },
+    { id: 'newmodel', name: 'New Model', url: 'https://example.test/newmodel' },
+  ];
+  clock += 31_000;
+  const catalog = await bridge.handle('/api/catalog/refresh', {
+    method: 'POST',
+    body: '{}',
+  });
+  assert.deepEqual(
+    catalog.entries.map((entry) => entry.id),
+    ['gfs', 'visualcrossing', 'newmodel'],
+  );
+  assert.equal(catalog.entries[2].description.includes('Weather Avenger Consensus API'), true);
+  assert.match(catalog.entries[2].color, /^#[0-9a-f]{6}$/);
+
+  // Excluding a source switches back to an explicit source list.
+  await bridge.handle('/api/sources/gfs', {
+    method: 'PATCH',
+    body: JSON.stringify({ enabled: false }),
+  });
+  clock += 31_000;
+  await bridge.handle('/api/forecast?lat=52.52&lon=13.405');
+  assert.deepEqual(consensusSources, ['visualcrossing', 'newmodel']);
+
+  // Persisted prefs survive a new bridge process; removed sources stay hidden.
+  const reloaded = createWeatherApiBridge({
+    client,
+    storage,
+    now: () => new Date(clock),
+  });
+  const sources = await reloaded.handle('/api/sources');
+  assert.deepEqual(
+    sources.sources.map((source) => [source.id, source.enabled]),
+    [
+      ['gfs', false],
+      ['visualcrossing', true],
+      ['newmodel', true],
+    ],
+  );
+});
+
+test('bridge falls back to cached discovered sources if health is temporarily unavailable', async () => {
+  const storage = memoryStorage();
+  let fail = false;
+  const client = {
+    baseUrl: 'http://localhost:3000',
+    health: async () => {
+      if (fail) throw new Error('network down');
+      return {
+        status: 'ok',
+        sources: [{ id: 'gfs', name: 'NOAA GFS', url: 'https://www.ncep.noaa.gov/' }],
+      };
+    },
+  };
+  const bridge = createWeatherApiBridge({ client, storage });
+  assert.equal((await bridge.handle('/api/sources')).sources[0].id, 'gfs');
+
+  fail = true;
+  const reloaded = createWeatherApiBridge({ client, storage });
+  const recovered = await reloaded.handle('/api/sources');
+  assert.equal(recovered.sources[0].id, 'gfs');
+  const catalog = await reloaded.handle('/api/catalog');
+  assert.equal(catalog.meta.stale, true);
+  assert.match(catalog.meta.error, /network down/);
 });
 
 test('defaults to the hosted Weather Avenger API URL', async () => {
@@ -403,6 +514,10 @@ test('bridge forwards selected units to the API and rejects invalid units', asyn
   const storage = memoryStorage();
   const client = {
     baseUrl: 'https://mvdvps.duckdns.org/weather',
+    health: async () => ({
+      status: 'ok',
+      sources: [{ id: 'metno', name: 'MET Norway', url: 'https://www.met.no/' }],
+    }),
     consensus: async ({ units }) => {
       requestedUnits = units;
       return {

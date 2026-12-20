@@ -40,20 +40,17 @@ Then start Avercast with `npm start` or `npm run dev` (automatic restarts).
 - **Consensus forecast** — the app requests the Weather Avenger API’s hourly consensus with `include_raw=true`, groups the raw samples into local calendar days, and displays the daily average/low/high breakdown. `meta` and `provenance` are kept on the forecast response.
 - **Conditions & extras** — an additional card shows daily extras when reported: peak wind gust, precipitation probability, pressure, cloud cover, visibility, wave height/period/direction, sea-surface temperature, and current speed/direction (marine fields only where the models provide them).
 - **Chart switcher** — the 7-day ensemble chart toggles between temperature (line plus low–high band), precipitation (daily-total bars with source range), and wind (mean-speed line, source range, and a direction arrow for every day). The last choice is remembered.
-- **Weather services menu** — a source list with enable/disable switches and delete confirmation. Sources come from the Weather Avenger API, and only enabled source ids are sent to the API.
+- **Weather services menu** — a source list with enable/disable switches and delete confirmation. Providers and metadata are discovered from the Weather Avenger API at runtime; a fresh menu enables every source the API reports. Changes to the API provider set are picked up on load, refresh, and forecast updates.
 - **Source contributions** — an expandable table shows which services reported, how many days each supplied, their status (live, cached or failed), license/attribution metadata, notes, and API provenance metadata.
-- **Footer attribution** — the app credits the Weather Avenger API and upstream services (MET Norway, NWS, DWD ICON and ECMWF IFS).
+- **Footer attribution** — the app credits the Weather Avenger API and dynamically lists all upstream services currently reported by it.
 
-### Sources provided by the API
+### Sources discovered at runtime
 
-| Source id | Service | Coverage |
-| --- | --- | --- |
-| `metno` | MET Norway Locationforecast | Global · 10 days |
-| `nws` | National Weather Service | United States · hourly |
-| `dwd` | DWD ICON | Global · 5 days |
-| `ecmwf` | ECMWF IFS | Global · 15 days |
+Avercast does not hardcode the provider list. The web server and Android WebView bridge discover the API’s enabled sources from `GET /health`, then enrich and update them from the `sources[]` attribution returned by `/v1/consensus`. Fresh installs enable every provider reported by the API. Names, URLs, licenses, weights, status and availability all come from the API, while built-in presentation hints only supply colors and descriptions for known ids.
 
-The Weather Avenger API can be configured to expose a different subset; the app’s menu is derived from the four source definitions above and passes the enabled ids through the API’s `sources` query parameter.
+If every discovered source is enabled, `/api/forecast` omits the `sources` query parameter so the API chooses all of its current defaults and the response can add or remove providers immediately. If you disable or remove a service, the app sends an explicit enabled-id list so that exclusion is respected. If the health endpoint is temporarily unavailable, the last successfully discovered list is used (marked stale).
+
+The current API configuration reports `metno`, `nws`, `brightsky`, `gfs`, `gefs` and `visualcrossing`. When the API configuration changes, restart or refresh the source menu — or wait for the next forecast discovery refresh — and the app follows the new set automatically.
 
 ## How the numbers are combined
 
@@ -74,12 +71,12 @@ The Express server exposes the Avercast UI contract and translates it to the Wea
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /api/health` | Checks the Weather Avenger API and reports source counts |
-| `GET /api/sources` | Sources in the menu (`api-sources.json`) |
+| `GET /api/sources` | Currently discovered sources in the menu (`api-sources.json`) |
 | `POST /api/sources` | Add a source from the API source list: `{ "catalogId": "ecmwf" }` |
 | `PATCH /api/sources/:id` | Enable or disable: `{ "enabled": false }` |
 | `DELETE /api/sources/:id` | Remove a source |
-| `GET /api/catalog` | Supported Weather Avenger API sources |
-| `POST /api/catalog/refresh` | Refresh the catalog response |
+| `GET /api/catalog` | Sources currently reported by the Weather Avenger API |
+| `POST /api/catalog/refresh` | Force a fresh `/health` source discovery |
 | `GET /api/forecast?lat=52.52&lon=13.405&days=7&units=metric` | Calls the Weather Avenger API (`/v1/consensus?include_raw=true`) and returns the daily forecast shape. `units` accepts `metric` or `imperial` (default `metric`). |
 | `GET /api/geocode?q=Lisbon` | Place search (Open-Meteo geocoding) |
 | `GET /api/reverse?lat=38.72&lon=-9.15` | Reverse geocoding (BigDataCloud, then Nominatim) |
@@ -87,10 +84,10 @@ The Express server exposes the Avercast UI contract and translates it to the Wea
 Upstream Weather Avenger API calls use:
 
 ```text
-GET https://mvdvps.duckdns.org/weather/v1/consensus?lat=52.52&lon=13.405&hours=168&units=metric&sources=metno,ecmwf&include_raw=true
+GET https://mvdvps.duckdns.org/weather/v1/consensus?lat=52.52&lon=13.405&hours=168&units=metric&include_raw=true
 ```
 
-Each `daily` entry contains `wind: { avg, min, max, direction, directionText, directionSpread, directionCount }`, where `direction` is the meteorological bearing in degrees (0 = north, the direction the wind comes from) and `directionText` is its 16-point compass label. `extras` holds the additional daily blocks (`gust`, `precipProbability`, `pressure`, `cloudCover`, `visibility`, `waveHeight`, `wavePeriod`, `waveDirection`, `seaSurfaceTemp`, `currentSpeed`, `currentDirection`). The forecast response also carries `units`, `meta`, `provenance` and source attribution.
+Each `daily` entry contains `wind: { avg, min, max, direction, directionText, directionSpread, directionCount }`, where `direction` is the meteorological bearing in degrees (0 = north, the direction the wind comes from) and `directionText` is its 16-point compass label. `extras` holds the additional daily blocks (`gust`, `precipProbability`, `pressure`, `cloudCover`, `visibility`, `waveHeight`, `wavePeriod`, `waveDirection`, `seaSurfaceTemp`, `currentSpeed`, `currentDirection`). The forecast response also carries `units`, `meta`, `provenance` and source attribution. When the user has disabled or removed a service, the upstream URL includes an explicit `sources=` list.
 
 ## Configuration
 

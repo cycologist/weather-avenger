@@ -130,6 +130,7 @@ const dom = {
   catalogTabs: $('catalog-tabs'),
   rescanBtn: $('rescan-btn'),
   catalogList: $('catalog-list'),
+  footerSources: $('footer-sources'),
   confirmDialog: $('confirm-dialog'),
   confirmTitle: $('confirm-title'),
   confirmText: $('confirm-text'),
@@ -501,7 +502,33 @@ function forecastSource(id) {
   return state.forecast?.sources?.find((source) => source.id === id) ?? null;
 }
 
+function renderFooterSources() {
+  if (!dom.footerSources) return;
+  const catalogEntries = state.catalog?.entries ?? [];
+  const items = catalogEntries.length ? catalogEntries : state.sources;
+  if (!items.length) {
+    dom.footerSources.textContent = 'the services reported by the Weather Avenger API';
+    return;
+  }
+  const nodes = [];
+  items.forEach((item, index) => {
+    if (index > 0) nodes.push(document.createTextNode(index === items.length - 1 ? ' and ' : ', '));
+    if (item.homepage) {
+      nodes.push(
+        elem('a', {
+          text: item.name,
+          attrs: { href: item.homepage, target: '_blank', rel: 'noreferrer' },
+        }),
+      );
+    } else {
+      nodes.push(document.createTextNode(item.name));
+    }
+  });
+  dom.footerSources.replaceChildren(...nodes);
+}
+
 function renderSources() {
+  renderFooterSources();
   const total = state.sources.length;
   const enabled = state.sources.filter((source) => source.enabled).length;
   dom.sourcesSummary.textContent =
@@ -876,6 +903,10 @@ async function rescanCatalog() {
   if (label) label.textContent = 'Refreshing…';
   try {
     const ok = await loadCatalog({ refresh: true, quiet: true });
+    if (ok) {
+      await loadSources({ quiet: true });
+      if (dom.sourceDialog.open) renderCatalog();
+    }
     toast(
       ok ? 'Source list refreshed from the Weather Avenger API.' : 'Refresh failed; the existing source list is still shown.',
       ok ? 'success' : 'error',
@@ -2223,7 +2254,12 @@ async function loadForecast({ refresh = false } = {}) {
 
     state.forecast = forecast;
     renderForecast(forecast);
-    if (state.sourcesLoaded) renderSources();
+    if (state.sourcesLoaded) {
+      renderSources();
+      // The bridge may have discovered newly enabled API providers while
+      // building this forecast; refresh the menu without blocking the render.
+      loadSources({ quiet: true });
+    }
     if (forecast.warning) toast(forecast.warning, 'warning', 6500);
   } catch (error) {
     if (seq !== state.forecastSeq) return;

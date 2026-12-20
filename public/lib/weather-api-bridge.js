@@ -62,17 +62,21 @@ function unitsFields(units) {
   return UNIT_FIELDS[normalizeUnits(units)];
 }
 
-const API_SOURCES_STORAGE_KEY = 'avercast-api-sources-v2';
+const API_SOURCES_STORAGE_KEY = 'avercast-api-sources-v3';
+const LEGACY_API_SOURCES_STORAGE_KEY = 'avercast-api-sources-v2';
+const DISCOVERY_TTL_MS = 30_000;
+const LEGACY_SOURCE_IDS = Object.freeze(['metno', 'nws', 'dwd', 'ecmwf']);
 
-export const API_SOURCES = Object.freeze([
-  {
-    id: 'metno',
+// Presentation hints only. Which providers exist and which are enabled is
+// discovered from the Weather Avenger API at runtime via /health and the
+// sources[] attribution in consensus responses.
+const SOURCE_PRESETS = Object.freeze({
+  metno: {
     name: 'MET Norway',
-    adapter: 'metno',
     variantLabel: 'Locationforecast',
     description:
       'The Norwegian Meteorological Institute’s global forecast, with hourly detail for the first days.',
-    homepage: 'https://www.met.no/en',
+    homepage: 'https://www.met.no/',
     docs: 'https://api.met.no/weatherapi/locationforecast/2.0/documentation',
     auth: 'None',
     license: 'CC BY 4.0',
@@ -80,10 +84,8 @@ export const API_SOURCES = Object.freeze([
     coverage: 'Global · 10 days',
     color: '#f97316',
   },
-  {
-    id: 'nws',
+  nws: {
     name: 'National Weather Service',
-    adapter: 'nws',
     variantLabel: 'NWS',
     description:
       'US National Weather Service hourly forecast, with detailed wind, humidity and precipitation probability.',
@@ -95,10 +97,62 @@ export const API_SOURCES = Object.freeze([
     coverage: 'United States · hourly',
     color: '#2563eb',
   },
-  {
-    id: 'dwd',
+  brightsky: {
+    name: 'DWD MOSMIX via Bright Sky',
+    variantLabel: 'MOSMIX',
+    description:
+      'DWD MOSMIX station forecasts served through Bright Sky, including hourly temperature, wind and precipitation.',
+    homepage: 'https://brightsky.dev/',
+    docs: 'https://brightsky.dev/docs/',
+    auth: 'None',
+    license: 'DWD open data (CC BY 4.0) via Bright Sky',
+    licenseUrl: 'https://brightsky.dev/',
+    coverage: 'Germany · station-based hourly',
+    color: '#0ea5e9',
+  },
+  gfs: {
+    name: 'NOAA GFS',
+    variantLabel: 'GFS',
+    description:
+      'NOAA Global Forecast System hourly output decoded from open GRIB2 model files.',
+    homepage:
+      'https://www.emc.ncep.noaa.gov/emc/pages/numerical_forecast_systems/gfs.php',
+    docs: 'https://www.nco.ncep.noaa.gov/pmb/products/gfs/',
+    auth: 'None',
+    license: 'Public domain (US Government work; NOAA/NWS attribution)',
+    licenseUrl: 'https://www.weather.gov/disclaimer',
+    coverage: 'Global · 72 h hourly',
+    color: '#0284c7',
+  },
+  gefs: {
+    name: 'NOAA GEFS Ensemble Mean',
+    variantLabel: 'GEFS mean',
+    description:
+      'NOAA Global Ensemble Forecast System mean, adding longer-range ensemble guidance.',
+    homepage:
+      'https://www.emc.ncep.noaa.gov/emc/pages/numerical_forecast_systems/gefs.php',
+    docs: 'https://www.nco.ncep.noaa.gov/pmb/products/gens/',
+    auth: 'None',
+    license: 'Public domain (US Government work; NOAA/NWS attribution)',
+    licenseUrl: 'https://www.weather.gov/disclaimer',
+    coverage: 'Global · 7 days',
+    color: '#7c3aed',
+  },
+  visualcrossing: {
+    name: 'Visual Crossing',
+    variantLabel: 'Visual Crossing',
+    description:
+      'Visual Crossing’s free weather API forecast, with hourly temperature, wind, precipitation and extra conditions.',
+    homepage: 'https://www.visualcrossing.com/weather-api',
+    docs: 'https://www.visualcrossing.com/resources/documentation/weather-api/timeline-weather-api/',
+    auth: 'None',
+    license: 'Visual Crossing free no-key API (commercial use permitted, fair-use limits)',
+    licenseUrl: 'https://www.visualcrossing.com/legal/',
+    coverage: 'Global · hourly/daily',
+    color: '#16a34a',
+  },
+  dwd: {
     name: 'DWD ICON',
-    adapter: 'dwd',
     variantLabel: 'ICON',
     description:
       'Germany’s DWD ICON global model, decoded directly from the open GRIB2 forecast files.',
@@ -110,10 +164,8 @@ export const API_SOURCES = Object.freeze([
     coverage: 'Global · 5 days',
     color: '#0e9f8a',
   },
-  {
-    id: 'ecmwf',
+  ecmwf: {
     name: 'ECMWF IFS',
-    adapter: 'ecmwf',
     variantLabel: 'IFS 0.25°',
     description:
       'The ECMWF IFS global model from open data, including wind, precipitation and marine wave fields.',
@@ -125,9 +177,48 @@ export const API_SOURCES = Object.freeze([
     coverage: 'Global · 15 days',
     color: '#635bff',
   },
+});
+
+const SOURCE_COLOR_FALLBACKS = Object.freeze([
+  '#0ea5e9',
+  '#f97316',
+  '#16a34a',
+  '#7c3aed',
+  '#dc2626',
+  '#0891b2',
+  '#ca8a04',
+  '#db2777',
 ]);
 
-const API_SOURCE_BY_ID = new Map(API_SOURCES.map((source) => [source.id, source]));
+function colorForSourceId(id) {
+  let hash = 0;
+  for (const char of String(id || '')) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return SOURCE_COLOR_FALLBACKS[hash % SOURCE_COLOR_FALLBACKS.length];
+}
+
+function sourceDefinition(raw) {
+  const id = raw?.id;
+  const preset = SOURCE_PRESETS[id] ?? {};
+  const homepage = raw?.homepage || raw?.url || preset.homepage || '';
+  const name = raw?.name || preset.name || id;
+  return {
+    id,
+    name,
+    adapter: id,
+    variantLabel: raw?.variantLabel || preset.variantLabel || name,
+    description:
+      raw?.description ||
+      preset.description ||
+      `Weather provider reported by the Weather Avenger Consensus API${raw?.license ? ` · ${raw.license}` : ''}.`,
+    homepage,
+    docs: raw?.docs || preset.docs || homepage,
+    auth: raw?.auth || preset.auth || 'API managed',
+    license: raw?.license || preset.license || 'See provider attribution',
+    licenseUrl: raw?.licenseUrl || preset.licenseUrl || homepage || null,
+    coverage: raw?.coverage || preset.coverage || 'Listed by the API',
+    color: raw?.color || preset.color || colorForSourceId(id),
+  };
+}
 
 const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(value);
 
@@ -771,11 +862,14 @@ function makeSource(definition, { enabled = true, addedAt = new Date().toISOStri
     origin: 'weather-api',
     description: definition.description,
     homepage: definition.homepage,
+    docs: definition.docs,
+    auth: definition.auth,
     color: definition.color,
     variantLabel: definition.variantLabel,
     coverage: definition.coverage,
     license: definition.license,
     licenseUrl: definition.licenseUrl,
+    weight: isFiniteNumber(definition.weight) ? definition.weight : 1,
   };
 }
 
@@ -807,49 +901,223 @@ function parseBody(init) {
  * @param {() => Date} [options.now]
  */
 export function createWeatherApiBridge({ client, storage, now = () => new Date() }) {
-  function loadSources() {
+  function emptySourceState() {
+    return {
+      version: 3,
+      preferences: {},
+      discovered: {},
+      availableIds: [],
+      fetchedAt: null,
+    };
+  }
+
+  function normalizeDiscoveredItem(item) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!id) return null;
+    const entry = { id };
+    for (const field of [
+      'name',
+      'url',
+      'homepage',
+      'license',
+      'licenseUrl',
+      'description',
+      'docs',
+      'coverage',
+      'color',
+      'auth',
+      'variantLabel',
+    ]) {
+      if (typeof item[field] === 'string' && item[field].trim()) {
+        entry[field] = item[field].trim();
+      }
+    }
+    if (!entry.licenseUrl && typeof item.license_url === 'string' && item.license_url.trim()) {
+      entry.licenseUrl = item.license_url.trim();
+    }
+    if (isFiniteNumber(item.weight)) entry.weight = item.weight;
+    return entry;
+  }
+
+  function loadStoredSourceState() {
     try {
       const raw = storage?.getItem?.(API_SOURCES_STORAGE_KEY);
       if (raw !== null && raw !== undefined) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          return parsed
-            .map((item) => {
-              const definition = API_SOURCE_BY_ID.get(item?.id ?? item?.catalogId);
-              if (!definition) return null;
-              return makeSource(definition, {
-                enabled: item.enabled !== false,
-                addedAt: item.addedAt ?? now().toISOString(),
-              });
-            })
-            .filter(Boolean);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const next = emptySourceState();
+          if (parsed.preferences && typeof parsed.preferences === 'object') {
+            for (const [id, pref] of Object.entries(parsed.preferences)) {
+              if (!id || !pref || typeof pref !== 'object' || Array.isArray(pref)) continue;
+              next.preferences[id] = {
+                enabled: pref.enabled !== false,
+                hidden: pref.hidden === true,
+                addedAt:
+                  typeof pref.addedAt === 'string' ? pref.addedAt : now().toISOString(),
+              };
+            }
+          }
+          if (parsed.discovered && typeof parsed.discovered === 'object') {
+            for (const value of Object.values(parsed.discovered)) {
+              const entry = normalizeDiscoveredItem(value);
+              if (entry) next.discovered[entry.id] = entry;
+            }
+          }
+          if (Array.isArray(parsed.availableIds)) {
+            const seen = new Set();
+            for (const id of parsed.availableIds) {
+              if (typeof id !== 'string' || seen.has(id) || !next.discovered[id]) continue;
+              seen.add(id);
+              next.availableIds.push(id);
+            }
+          }
+          if (typeof parsed.fetchedAt === 'string') next.fetchedAt = parsed.fetchedAt;
+          return next;
         }
       }
     } catch {
-      // Corrupt or unavailable storage falls back to the default source list.
+      // Corrupt or unavailable storage falls back to legacy data or empty state.
     }
-    return API_SOURCES.map((definition) => makeSource(definition));
+
+    try {
+      const rawLegacy = storage?.getItem?.(LEGACY_API_SOURCES_STORAGE_KEY);
+      if (rawLegacy !== null && rawLegacy !== undefined) {
+        const parsed = JSON.parse(rawLegacy);
+        if (Array.isArray(parsed)) {
+          const next = emptySourceState();
+          const seen = new Set();
+          for (const item of parsed) {
+            const id = typeof item?.id === 'string' ? item.id : typeof item?.catalogId === 'string' ? item.catalogId : '';
+            if (!id) continue;
+            seen.add(id);
+            next.preferences[id] = {
+              enabled: item.enabled !== false,
+              hidden: false,
+              addedAt: typeof item.addedAt === 'string' ? item.addedAt : now().toISOString(),
+            };
+          }
+          // The old app shipped with a fixed list. IDs that the user removed
+          // from that list stay hidden if the API later enables them again.
+          for (const id of LEGACY_SOURCE_IDS) {
+            if (!seen.has(id)) {
+              next.preferences[id] = {
+                enabled: false,
+                hidden: true,
+                addedAt: now().toISOString(),
+              };
+            }
+          }
+          return next;
+        }
+      }
+    } catch {
+      // Ignore legacy storage errors and start with a clean state.
+    }
+
+    return emptySourceState();
   }
 
-  function saveSources(list) {
+  let sourceState = loadStoredSourceState();
+  let discoveryInFlight = null;
+  let lastFetchAt = 0;
+  let discoveryStale = false;
+  let discoveryError = null;
+
+  function persistSourceState() {
     try {
-      storage?.setItem?.(
-        API_SOURCES_STORAGE_KEY,
-        JSON.stringify(
-          list.map((source) => ({
-            id: source.id,
-            enabled: Boolean(source.enabled),
-            addedAt: source.addedAt,
-          })),
-        ),
-      );
+      storage?.setItem?.(API_SOURCES_STORAGE_KEY, JSON.stringify(sourceState));
     } catch {
-      // The list still works for this process/session if storage is unavailable.
+      // The discovered list still works for this process/session.
     }
+  }
+
+  function preferenceFor(id) {
+    let pref = sourceState.preferences[id];
+    if (!pref) {
+      pref = {
+        enabled: true,
+        hidden: false,
+        addedAt: sourceState.fetchedAt || now().toISOString(),
+      };
+      sourceState.preferences[id] = pref;
+    }
+    return pref;
+  }
+
+  function syncDiscovered(items, { authoritative = false } = {}) {
+    const normalized = [];
+    const seen = new Set();
+    for (const item of Array.isArray(items) ? items : []) {
+      const entry = normalizeDiscoveredItem(item);
+      if (!entry || seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      normalized.push(entry);
+      sourceState.discovered[entry.id] = {
+        ...(sourceState.discovered[entry.id] ?? {}),
+        ...entry,
+      };
+      preferenceFor(entry.id);
+    }
+
+    if (authoritative) {
+      sourceState.availableIds = normalized.map((entry) => entry.id);
+    } else {
+      const available = new Set(sourceState.availableIds);
+      for (const entry of normalized) available.add(entry.id);
+      sourceState.availableIds = [...available];
+    }
+    if (authoritative || normalized.length) sourceState.fetchedAt = now().toISOString();
+    persistSourceState();
+  }
+
+  function applyHealthPayload(health) {
+    if (!Array.isArray(health?.sources)) {
+      throw new Error('Weather Avenger API health response did not include a sources list');
+    }
+    syncDiscovered(health.sources, { authoritative: true });
+    lastFetchAt = now().getTime();
+    discoveryStale = false;
+    discoveryError = null;
+  }
+
+  async function refreshDiscovery({ force = false } = {}) {
+    if (!force && lastFetchAt && now().getTime() - lastFetchAt < DISCOVERY_TTL_MS) return;
+    if (discoveryInFlight) return discoveryInFlight;
+
+    discoveryInFlight = (async () => {
+      try {
+        if (typeof client?.health !== 'function') {
+          throw new Error('Weather Avenger API health endpoint is unavailable');
+        }
+        const health = await client.health();
+        applyHealthPayload(health);
+      } catch (error) {
+        discoveryError = error instanceof Error ? error.message : String(error ?? 'unknown error');
+        if (!sourceState.availableIds.length) throw error;
+        discoveryStale = true;
+      } finally {
+        discoveryInFlight = null;
+      }
+    })();
+    return discoveryInFlight;
   }
 
   function listSources() {
-    return loadSources().map((source) => ({ ...source }));
+    const result = [];
+    for (const id of sourceState.availableIds) {
+      const raw = sourceState.discovered[id];
+      if (!raw) continue;
+      const pref = preferenceFor(id);
+      if (pref.hidden) continue;
+      result.push(
+        makeSource(sourceDefinition(raw), {
+          enabled: pref.enabled,
+          addedAt: pref.addedAt,
+        }),
+      );
+    }
+    return result.map((source) => ({ ...source }));
   }
 
   function enabledSourceIds() {
@@ -858,42 +1126,80 @@ export function createWeatherApiBridge({ client, storage, now = () => new Date()
       .map((source) => source.id);
   }
 
+  function sourceSelection() {
+    const enabledIds = [];
+    let filterRequired = false;
+    for (const id of sourceState.availableIds) {
+      if (!sourceState.discovered[id]) {
+        filterRequired = true;
+        continue;
+      }
+      const pref = preferenceFor(id);
+      if (pref.hidden || !pref.enabled) {
+        filterRequired = true;
+        continue;
+      }
+      enabledIds.push(id);
+    }
+    return { enabledIds, filterRequired };
+  }
+
   function addSource(catalogId) {
-    const definition = API_SOURCE_BY_ID.get(catalogId);
-    if (!definition) throw httpError('That weather service is not in the catalog', 404);
-    const list = loadSources();
-    if (list.some((source) => source.id === catalogId)) {
+    if (
+      !sourceState.availableIds.includes(catalogId) ||
+      !sourceState.discovered[catalogId]
+    ) {
+      throw httpError('That weather service is not in the catalog', 404);
+    }
+    if (listSources().some((source) => source.id === catalogId)) {
       throw httpError('That weather service is already in your menu', 409);
     }
-    const source = makeSource(definition, { enabled: true, addedAt: now().toISOString() });
-    list.push(source);
-    saveSources(list);
-    return { ...source };
+    const pref = preferenceFor(catalogId);
+    pref.enabled = true;
+    pref.hidden = false;
+    pref.addedAt = now().toISOString();
+    persistSourceState();
+    return {
+      ...makeSource(sourceDefinition(sourceState.discovered[catalogId]), {
+        enabled: true,
+        addedAt: pref.addedAt,
+      }),
+    };
   }
 
   function patchSource(id, changes) {
     if (typeof changes?.enabled !== 'boolean') {
       throw httpError('enabled must be a boolean', 400);
     }
-    const list = loadSources();
-    const source = list.find((item) => item.id === id);
+    const source = listSources().find((item) => item.id === id);
     if (!source) throw httpError('Weather service not found', 404);
-    source.enabled = changes.enabled;
-    saveSources(list);
-    return { ...source };
+    const pref = preferenceFor(id);
+    pref.enabled = changes.enabled;
+    persistSourceState();
+    return { ...source, enabled: changes.enabled };
   }
 
   function deleteSource(id) {
-    const list = loadSources();
-    const index = list.findIndex((item) => item.id === id);
-    if (index === -1) throw httpError('Weather service not found', 404);
-    const [removed] = list.splice(index, 1);
-    saveSources(list);
-    return { ...removed };
+    const source = listSources().find((item) => item.id === id);
+    if (!source) throw httpError('Weather service not found', 404);
+    const pref = preferenceFor(id);
+    pref.hidden = true;
+    persistSourceState();
+    return { ...source };
+  }
+
+  function availableDefinitions() {
+    const result = [];
+    for (const id of sourceState.availableIds) {
+      const raw = sourceState.discovered[id];
+      if (raw) result.push(sourceDefinition(raw));
+    }
+    return result;
   }
 
   function catalog() {
-    const entries = API_SOURCES.map((definition) => ({
+    const definitions = availableDefinitions();
+    const entries = definitions.map((definition) => ({
       id: definition.id,
       name: definition.name,
       adapter: definition.adapter,
@@ -910,12 +1216,12 @@ export function createWeatherApiBridge({ client, storage, now = () => new Date()
       variant: false,
       discovered: false,
     }));
-    const scanned = API_SOURCES.map((definition) => ({
+    const scanned = definitions.map((definition) => ({
       name: definition.name,
-      url: definition.homepage,
+      url: definition.homepage || definition.docs || '',
       description: definition.description,
-      auth: 'No',
-      https: definition.homepage.startsWith('https:'),
+      auth: definition.auth === 'None' ? 'No' : definition.auth,
+      https: String(definition.homepage || '').startsWith('https:'),
       cors: 'Yes',
       catalogId: definition.id,
     }));
@@ -923,12 +1229,12 @@ export function createWeatherApiBridge({ client, storage, now = () => new Date()
       meta: {
         ok: true,
         fallback: false,
-        stale: false,
-        sourceUrl: `${client.baseUrl}/docs`,
-        fetchedAt: now().toISOString(),
-        scanned: API_SOURCES.length,
-        matched: API_SOURCES.length,
-        error: null,
+        stale: Boolean(discoveryStale),
+        sourceUrl: client.baseUrl ? `${client.baseUrl}/docs` : '/docs',
+        fetchedAt: sourceState.fetchedAt ?? now().toISOString(),
+        scanned: definitions.length,
+        matched: entries.length,
+        error: discoveryError,
       },
       entries,
       scanned,
@@ -942,15 +1248,16 @@ export function createWeatherApiBridge({ client, storage, now = () => new Date()
     const body = parseBody(init);
 
     if (path === '/api/health') {
-      const sources = listSources();
       let api = null;
       try {
         api = await client.health();
+        if (Array.isArray(api?.sources)) applyHealthPayload(api);
       } catch (error) {
         const wrapped = httpError(error.message, 502);
         wrapped.apiUnavailable = true;
         throw wrapped;
       }
+      const sources = listSources();
       return {
         ok: api?.status !== 'degraded',
         status: api?.status ?? 'ok',
@@ -962,6 +1269,7 @@ export function createWeatherApiBridge({ client, storage, now = () => new Date()
     }
 
     if (path === '/api/sources' && method === 'GET') {
+      await refreshDiscovery();
       const sources = listSources();
       return {
         sources,
@@ -970,6 +1278,7 @@ export function createWeatherApiBridge({ client, storage, now = () => new Date()
     }
 
     if (path === '/api/sources' && method === 'POST') {
+      await refreshDiscovery();
       const catalogId = typeof body?.catalogId === 'string' ? body.catalogId : '';
       if (!catalogId) throw httpError('catalogId is required', 400);
       return { source: addSource(catalogId) };
@@ -977,17 +1286,23 @@ export function createWeatherApiBridge({ client, storage, now = () => new Date()
 
     const sourceMatch = /^\/api\/sources\/([^/]+)$/.exec(path);
     if (sourceMatch) {
+      await refreshDiscovery();
       const id = decodeURIComponent(sourceMatch[1]);
       if (method === 'PATCH') return { source: patchSource(id, body ?? {}) };
       if (method === 'DELETE') return { ok: true, source: deleteSource(id) };
     }
 
-    if (path === '/api/catalog') return catalog();
+    if (path === '/api/catalog') {
+      await refreshDiscovery();
+      return catalog();
+    }
     if (path === '/api/catalog/refresh' && (method === 'POST' || method === 'GET')) {
+      await refreshDiscovery({ force: true });
       return catalog();
     }
 
     if (path === '/api/forecast' && method === 'GET') {
+      await refreshDiscovery();
       const lat = parseCoordinate(url.searchParams.get('lat'), 'lat', -90, 90);
       const lon = parseCoordinate(url.searchParams.get('lon'), 'lon', -180, 180);
       const requestedDays = Number(url.searchParams.get('days') ?? 7);
@@ -999,8 +1314,8 @@ export function createWeatherApiBridge({ client, storage, now = () => new Date()
         throw httpError('units must be metric or imperial', 400);
       }
       const units = requestedUnits;
-      const sourceIds = enabledSourceIds();
-      if (!sourceIds.length) {
+      const selection = sourceSelection();
+      if (!selection.enabledIds.length) {
         throw httpError(
           'No weather services are enabled. Add one from the menu to build a forecast.',
           409,
@@ -1013,9 +1328,16 @@ export function createWeatherApiBridge({ client, storage, now = () => new Date()
         lon,
         hours,
         units,
-        sources: sourceIds,
+        // When nothing is excluded, let the API choose all of its currently
+        // enabled defaults so provider changes take effect without an app update.
+        sources: selection.filterRequired ? selection.enabledIds : null,
         includeRaw: true,
       });
+      if (Array.isArray(payload?.sources)) {
+        syncDiscovered(payload.sources, {
+          authoritative: !selection.filterRequired,
+        });
+      }
       return transformConsensusResponse(payload, { lat, lon, days, timezoneInfo, units });
     }
 
