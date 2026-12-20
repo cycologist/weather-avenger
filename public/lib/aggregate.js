@@ -68,7 +68,7 @@ export function aggregateForecast(results, { timezone = 'UTC', days = 7 } = {}) 
     );
     const precip = block(
       sourceDays.map((day) => day.precip),
-      1,
+      2,
     );
 
     return {

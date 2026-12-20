@@ -4,6 +4,8 @@ data/*.json
 *.log
 .DS_Store
 .env
+.env.*
+!.env.example
 *.opencode.json
 
 # Capacitor / Android

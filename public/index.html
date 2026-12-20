@@ -187,6 +187,7 @@
           </button>
 
           <div class="top-actions">
+            <button class="unit-btn" id="unit-btn" type="button" aria-label="Switch to imperial units" title="Switch to imperial units (°F, mph, in)">°C</button>
             <button class="icon-btn" id="locate-btn" type="button" aria-label="Use my current location" title="Use my current location">
               <svg class="icon"><use href="#i-locate" /></svg>
             </button>
@@ -215,7 +216,7 @@
             <div class="hero-copy">
               <p class="eyebrow" id="hero-date">Consensus forecast</p>
               <div class="hero-temp">
-                <span id="hero-temp">–</span><span class="hero-degree">°</span>
+                <span id="hero-temp">–</span><span class="hero-degree" id="hero-degree">°C</span>
               </div>
               <p class="hero-range" id="hero-range">Waiting for weather services</p>
               <div class="hero-meta">
@@ -232,7 +233,7 @@
                   <span class="stat-icon wind"><svg class="icon"><use href="#i-wind" /></svg></span>
                   <span class="stat-label">Wind</span>
                 </div>
-                <p class="stat-value"><strong id="stat-wind">–</strong><span>km/h</span></p>
+                <p class="stat-value"><strong id="stat-wind">–</strong><span id="stat-wind-unit">km/h</span></p>
                 <p class="stat-dir" id="stat-wind-dir" hidden>
                   <svg class="wind-arrow" id="stat-wind-arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                     <use href="#i-wind-arrow" />
@@ -257,11 +258,22 @@
                   <span class="stat-icon rain"><svg class="icon"><use href="#i-rain" /></svg></span>
                   <span class="stat-label">Precipitation</span>
                 </div>
-                <p class="stat-value"><strong id="stat-precip">–</strong><span>mm</span></p>
+                <p class="stat-value"><strong id="stat-precip">–</strong><span id="stat-precip-unit">mm</span></p>
                 <p class="stat-range" id="stat-precip-range">daily total</p>
                 <div class="meter"><span id="stat-precip-bar"></span></div>
               </article>
             </div>
+          </section>
+
+          <section class="card extras-card" id="extras-card" hidden>
+            <div class="card-head">
+              <div>
+                <p class="section-kicker">More from the consensus</p>
+                <h2>Conditions &amp; extras</h2>
+              </div>
+              <p class="card-note" id="extras-note">Today across reporting sources</p>
+            </div>
+            <div class="extras-grid" id="extras-grid"></div>
           </section>
 
           <section class="card chart-card" id="chart-card">
@@ -301,10 +313,10 @@
                 <thead>
                   <tr>
                     <th scope="col">Day</th>
-                    <th scope="col">Temperature</th>
-                    <th scope="col">Wind <span>km/h</span></th>
+                    <th scope="col">Temperature <span id="daily-temp-unit">°C</span></th>
+                    <th scope="col">Wind <span id="daily-wind-unit">km/h</span></th>
                     <th scope="col">Humidity <span>%</span></th>
-                    <th scope="col">Precipitation <span>mm</span></th>
+                    <th scope="col">Precipitation <span id="daily-precip-unit">mm</span></th>
                     <th scope="col" class="sources-col">Sources</th>
                   </tr>
                 </thead>
@@ -342,14 +354,17 @@
 
           <footer class="app-footer">
             <p>
-              Forecasts from
-              <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a>,
+              Consensus forecasts from the
+              <a href="https://mvdvps.duckdns.org/weather/openapi.json" target="_blank" rel="noreferrer">Weather Avenger API</a>,
+              combining
               <a href="https://www.met.no/" target="_blank" rel="noreferrer">MET Norway</a>,
-              <a href="https://www.7timer.info/" target="_blank" rel="noreferrer">7Timer!</a> and
-              <a href="https://wttr.in/" target="_blank" rel="noreferrer">wttr.in</a>.
+              <a href="https://www.weather.gov/" target="_blank" rel="noreferrer">US National Weather Service</a>,
+              <a href="https://www.dwd.de/" target="_blank" rel="noreferrer">DWD ICON</a> and
+              <a href="https://www.ecmwf.int/" target="_blank" rel="noreferrer">ECMWF IFS</a>.
+              Source licenses and provenance are listed under Source contributions.
               Map outline: Natural Earth.
             </p>
-            <p class="footer-note">Avercast is a local demo. Always check an official source for warnings.</p>
+            <p class="footer-note">Not a life-safety warning service. Always check official authorities for dangerous weather.</p>
           </footer>
         </div>
       </main>
@@ -413,11 +428,11 @@
       <div class="catalog-toolbar">
         <div class="segmented" id="catalog-tabs" role="tablist" aria-label="Catalog view">
           <button type="button" data-tab="addable" aria-pressed="true">Addable</button>
-          <button type="button" data-tab="scanned" aria-pressed="false">All scanned</button>
+          <button type="button" data-tab="scanned" aria-pressed="false">All sources</button>
         </div>
         <button class="btn ghost small" id="rescan-btn" type="button">
           <svg class="icon"><use href="#i-refresh" /></svg>
-          <span>Rescan</span>
+          <span>Refresh</span>
         </button>
       </div>
       <div class="catalog-list" id="catalog-list"></div>
@@ -437,6 +452,7 @@
     <noscript>
       <div class="noscript">Avercast needs JavaScript to collect and compare forecasts.</div>
     </noscript>
+    <script src="/weather-config.js"></script>
     <script type="module" src="/app.js"></script>
   </body>
 </html>

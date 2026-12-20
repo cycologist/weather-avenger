@@ -1,11 +1,12 @@
 import { createWorldMap } from '/map.js';
-import { installLocalApi } from './local-api.js';
+import { installRemoteApi } from './remote-api.js';
 import { cardinalName } from './lib/wind.js';
 
-// The Android shell has no Node server; ??local=1 enables the same in-app data
-// layer in a desktop browser for testing.
-if (globalThis.Capacitor?.isNativePlatform?.() || new URLSearchParams(location.search).has('local')) {
-  installLocalApi();
+// The Android shell has no Node server; route its /api/* calls to the hosted
+// Weather Avenger Consensus API. The web build uses the same API through the
+// Express bridge in server/index.js.
+if (globalThis.Capacitor?.isNativePlatform?.()) {
+  installRemoteApi();
 }
 
 const DEFAULT_LOCATION = {
@@ -18,6 +19,7 @@ const DEFAULT_LOCATION = {
 const STORAGE_LOCATION = 'avercast-location';
 const STORAGE_THEME = 'avercast-theme';
 const STORAGE_CHART = 'avercast-chart';
+const STORAGE_UNITS = 'avercast-units';
 const DAYS = 7;
 
 // Declared before `state` because storedLocation() uses them during module init.
@@ -26,6 +28,7 @@ const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 
 const state = {
   location: storedLocation(),
+  units: storedUnits(),
   chartMetric: storedChartMetric(),
   sources: [],
   sourcesLoaded: false,
@@ -64,17 +67,20 @@ const dom = {
   locateBtn: $('locate-btn'),
   refreshBtn: $('refresh-btn'),
   themeBtn: $('theme-btn'),
+  unitBtn: $('unit-btn'),
   content: $('content'),
   statusLine: $('status-line'),
   updatedLine: $('updated-line'),
   hero: $('hero'),
   heroDate: $('hero-date'),
   heroTemp: $('hero-temp'),
+  heroDegree: $('hero-degree'),
   heroRange: $('hero-range'),
   confidenceChip: $('confidence-chip'),
   confidenceText: $('confidence-text'),
   heroSources: $('hero-sources'),
   statWind: $('stat-wind'),
+  statWindUnit: $('stat-wind-unit'),
   statWindDir: $('stat-wind-dir'),
   statWindArrow: $('stat-wind-arrow'),
   statWindDirPoint: $('stat-wind-dir-point'),
@@ -85,8 +91,12 @@ const dom = {
   statHumidityRange: $('stat-humidity-range'),
   statHumidityBar: $('stat-humidity-bar'),
   statPrecip: $('stat-precip'),
+  statPrecipUnit: $('stat-precip-unit'),
   statPrecipRange: $('stat-precip-range'),
   statPrecipBar: $('stat-precip-bar'),
+  extrasCard: $('extras-card'),
+  extrasGrid: $('extras-grid'),
+  extrasNote: $('extras-note'),
   tempChart: $('temp-chart'),
   chartTitle: $('chart-title'),
   chartTabs: $('chart-tabs'),
@@ -95,6 +105,9 @@ const dom = {
   chartTooltip: $('chart-tooltip'),
   chartNote: $('chart-note'),
   dailyTable: $('daily-table'),
+  dailyTempUnit: $('daily-temp-unit'),
+  dailyWindUnit: $('daily-wind-unit'),
+  dailyPrecipUnit: $('daily-precip-unit'),
   dailyBody: $('daily-body'),
   forecastEmpty: $('forecast-empty'),
   forecastEmptyText: $('forecast-empty-text'),
@@ -180,6 +193,63 @@ function saveChartMetric(metric) {
   } catch {
     // Storage may be disabled; the chart still switches for this session.
   }
+}
+
+function storedUnits() {
+  try {
+    const saved = localStorage.getItem(STORAGE_UNITS);
+    if (saved === 'metric' || saved === 'imperial') return saved;
+  } catch {
+    // Unreadable storage means the metric default.
+  }
+  return 'metric';
+}
+
+function saveUnits(units) {
+  try {
+    localStorage.setItem(STORAGE_UNITS, units);
+  } catch {
+    // Storage may be disabled; the unit switch still works for this session.
+  }
+}
+
+function unitInfo(units = state.units) {
+  const imperial = units === 'imperial';
+  return {
+    imperial,
+    temp: imperial ? '°F' : '°C',
+    tempSpoken: imperial ? 'degrees Fahrenheit' : 'degrees Celsius',
+    wind: imperial ? 'mph' : 'km/h',
+    windSpoken: imperial ? 'miles per hour' : 'kilometres per hour',
+    precip: imperial ? 'in' : 'mm',
+    precipSpoken: imperial ? 'inches' : 'millimetres',
+    precipDigits: imperial ? 2 : 1,
+    pressure: imperial ? 'inHg' : 'hPa',
+    pressureDigits: imperial ? 2 : 0,
+    visibility: imperial ? 'mi' : 'km',
+    visibilityDigits: imperial ? 1 : 1,
+    waveHeight: imperial ? 'ft' : 'm',
+    waveHeightDigits: imperial ? 1 : 2,
+  };
+}
+
+function renderUnitLabels() {
+  const ui = unitInfo();
+  dom.unitBtn.textContent = ui.imperial ? '°F' : '°C';
+  dom.unitBtn.setAttribute('aria-pressed', String(ui.imperial));
+  dom.unitBtn.setAttribute(
+    'aria-label',
+    ui.imperial ? 'Switch to metric units' : 'Switch to imperial units',
+  );
+  dom.unitBtn.title = ui.imperial
+    ? 'Switch to metric units (°C, km/h, mm)'
+    : 'Switch to imperial units (°F, mph, in)';
+  dom.heroDegree.textContent = ui.temp;
+  dom.statWindUnit.textContent = ui.wind;
+  dom.statPrecipUnit.textContent = ui.precip;
+  dom.dailyTempUnit.textContent = ui.temp;
+  dom.dailyWindUnit.textContent = ui.wind;
+  dom.dailyPrecipUnit.textContent = ui.precip;
 }
 
 function preferredTheme() {
@@ -519,7 +589,7 @@ function updateCatalogNote() {
     dom.catalogNote.textContent = `Scraper offline — using the bundled list of ${meta.scanned} weather services.`;
     return;
   }
-  dom.catalogNote.textContent = `${meta.scanned} weather APIs scanned from public-apis · ${meta.matched} supported here.`;
+  dom.catalogNote.textContent = `${meta.scanned} sources provided by the Weather Avenger API · ${meta.matched} supported here.`;
 }
 
 async function loadSources({ quiet = false } = {}) {
@@ -593,8 +663,8 @@ function catalogMetaText() {
   }
 
   const sentence = meta.fallback
-    ? 'public-apis could not be reached, so the bundled source list is shown.'
-    : `Scraped ${meta.scanned} entries from the public-apis Weather list · ${meta.matched} matched to supported services.`;
+    ? 'The Weather Avenger API source list is unavailable, so the bundled list is shown.'
+    : `${meta.scanned} sources from the Weather Avenger API · ${meta.matched} supported here.`;
   dom.catalogMeta.append(document.createTextNode(`${sentence} `));
 
   if (meta.stale) {
@@ -603,14 +673,14 @@ function catalogMetaText() {
 
   if (meta.fetchedAt) {
     const when = timeInZone(meta.fetchedAt, undefined, true);
-    if (when) dom.catalogMeta.append(document.createTextNode(`Scanned ${when}. `));
+    if (when) dom.catalogMeta.append(document.createTextNode(`Updated ${when}. `));
   }
 
   dom.catalogMeta.append(
     elem(
       'a',
       {
-        text: 'View the source list',
+        text: 'View API docs',
         attrs: { href: meta.sourceUrl, target: '_blank', rel: 'noreferrer' },
       },
     ),
@@ -694,7 +764,7 @@ function renderScannedCatalog() {
 
   if (!scanned.length) {
     dom.catalogList.append(
-      elem('div', { className: 'catalog-empty', text: 'Nothing was scanned. Try rescanning the source list.' }),
+      elem('div', { className: 'catalog-empty', text: 'No sources listed. Try refreshing the source list.' }),
     );
     return;
   }
@@ -803,17 +873,17 @@ async function rescanCatalog() {
   dom.rescanBtn.disabled = true;
   dom.rescanBtn.classList.add('spinning');
   const label = dom.rescanBtn.querySelector('span');
-  if (label) label.textContent = 'Rescanning…';
+  if (label) label.textContent = 'Refreshing…';
   try {
     const ok = await loadCatalog({ refresh: true, quiet: true });
     toast(
-      ok ? 'Source list rescanned from public-apis.' : 'Rescan failed; the existing source list is still shown.',
+      ok ? 'Source list refreshed from the Weather Avenger API.' : 'Refresh failed; the existing source list is still shown.',
       ok ? 'success' : 'error',
     );
   } finally {
     dom.rescanBtn.disabled = false;
     dom.rescanBtn.classList.remove('spinning');
-    if (label) label.textContent = 'Rescan';
+    if (label) label.textContent = 'Refresh';
   }
 }
 
@@ -1236,6 +1306,8 @@ function prepareSkeletons() {
   );
   dom.tempChart.replaceChildren(elem('div', { className: 'chart-empty', text: chartMeta().loading }));
   dom.chartTooltip.hidden = true;
+  dom.extrasCard.hidden = true;
+  dom.extrasGrid.replaceChildren();
   dom.breakdownBody.replaceChildren();
   dom.breakdownSub.textContent = 'How each service shaped this forecast';
   resetHero('Waiting for weather services');
@@ -1292,6 +1364,8 @@ function showEmptyForecast(message) {
   dom.forecastEmptyText.textContent = message;
   dom.tempChart.replaceChildren(elem('div', { className: 'chart-empty', text: chartMeta().empty }));
   dom.chartTooltip.hidden = true;
+  dom.extrasCard.hidden = true;
+  dom.extrasGrid.replaceChildren();
   dom.statusLine.textContent = 'No forecast available';
   dom.updatedLine.textContent = '';
 }
@@ -1378,11 +1452,12 @@ function renderHero(day, forecast) {
   dom.heroSources.textContent =
     ok === total ? `${total} services reporting` : `${ok} of ${total} services reporting`;
 
+  const ui = unitInfo();
   const wind = day.wind;
   dom.statWind.textContent = formatNumber(wind.avg, 0);
   dom.statWind.classList.toggle('is-empty', !isFiniteNumber(wind.avg));
-  dom.statWindRange.textContent = rangeText(wind, { suffix: 'km/h' });
-  setMeter(dom.statWindBar, wind.avg, 70);
+  dom.statWindRange.textContent = rangeText(wind, { suffix: ui.wind });
+  setMeter(dom.statWindBar, wind.avg, ui.imperial ? 45 : 70);
   renderWindDirection(wind);
 
   const humidity = day.humidity;
@@ -1392,10 +1467,13 @@ function renderHero(day, forecast) {
   setMeter(dom.statHumidityBar, humidity.avg, 100);
 
   const precip = day.precip;
-  dom.statPrecip.textContent = formatNumber(precip.avg, 1);
+  dom.statPrecip.textContent = formatNumber(precip.avg, ui.precipDigits);
   dom.statPrecip.classList.toggle('is-empty', !isFiniteNumber(precip.avg));
-  dom.statPrecipRange.textContent = rangeText(precip, { digits: 1, suffix: 'mm' });
-  setMeter(dom.statPrecipBar, precip.avg, 15);
+  dom.statPrecipRange.textContent = rangeText(precip, {
+    digits: ui.precipDigits,
+    suffix: ui.precip,
+  });
+  setMeter(dom.statPrecipBar, precip.avg, ui.imperial ? 0.6 : 15);
 }
 
 let chartMetrics = { width: 820, height: 268 };
@@ -1442,40 +1520,50 @@ function niceChartTop(value, steps) {
 }
 
 function chartDomain(daily, metric = state.chartMetric) {
+  const ui = unitInfo();
   if (metric === 'precip') {
     const values = daily
       .flatMap((day) => [day.precip?.avg, day.precip?.max])
       .filter(isFiniteNumber);
-    const { high, step, digits } = niceChartTop(values.length ? Math.max(...values) : 1, [0.5, 1, 2, 5, 10, 20]);
+    const { high, step, digits } = niceChartTop(
+      values.length ? Math.max(...values) : ui.imperial ? 0.1 : 1,
+      ui.imperial ? [0.05, 0.1, 0.2, 0.5, 1, 2] : [0.5, 1, 2, 5, 10, 20],
+    );
     return { low: 0, high, step, digits };
   }
   if (metric === 'wind') {
     const values = daily
       .flatMap((day) => [day.wind?.avg, day.wind?.min, day.wind?.max])
       .filter(isFiniteNumber);
-    const { high, step, digits } = niceChartTop((values.length ? Math.max(...values) : 10) * 1.06, [2, 4, 5, 10, 20, 50]);
+    const { high, step, digits } = niceChartTop(
+      (values.length ? Math.max(...values) : ui.imperial ? 6 : 10) * 1.06,
+      ui.imperial ? [2, 4, 5, 10, 20, 30] : [2, 4, 5, 10, 20, 50],
+    );
     return { low: 0, high, step, digits };
   }
   return tempChartDomain(daily);
 }
 
 function showChartTooltip(node, day, x, y, metric = state.chartMetric) {
+  const ui = unitInfo();
   const block = chartBlock(day, metric);
   const weekday = WEEKDAY_LONG.format(dateObject(day.date));
   const rows = [elem('strong', { text: `${weekday}, ${dateLabel(day.date)}` })];
 
   if (metric === 'precip') {
+    const unit = ` ${ui.precip}`;
     rows.push(
       elem('div', {
         className: 'tt-metric',
-        text: `Average ${formatValue(block.avg, 1, ' mm')} · Range ${formatValue(block.min, 1, ' mm')}–${formatValue(block.max, 1, ' mm')}`,
+        text: `Average ${formatValue(block.avg, ui.precipDigits, unit)} · Range ${formatValue(block.min, ui.precipDigits, unit)}–${formatValue(block.max, ui.precipDigits, unit)}`,
       }),
     );
   } else if (metric === 'wind') {
+    const unit = ` ${ui.wind}`;
     rows.push(
       elem('div', {
         className: 'tt-metric',
-        text: `Average ${formatValue(block.avg, 0, ' km/h')} · Range ${formatValue(block.min, 0, ' km/h')}–${formatValue(block.max, 0, ' km/h')}`,
+        text: `Average ${formatValue(block.avg, 0, unit)} · Range ${formatValue(block.min, 0, unit)}–${formatValue(block.max, 0, unit)}`,
       }),
     );
     const direction = windDirectionTitle(block);
@@ -1507,12 +1595,15 @@ function showChartTooltip(node, day, x, y, metric = state.chartMetric) {
 }
 
 function chartAriaValue(day, metric) {
+  const ui = unitInfo();
   const block = chartBlock(day, metric);
-  if (metric === 'precip') return `${WEEKDAY_SHORT.format(dateObject(day.date))} ${formatValue(block.avg, 1, ' millimetres')}`;
+  if (metric === 'precip') {
+    return `${WEEKDAY_SHORT.format(dateObject(day.date))} ${formatValue(block.avg, ui.precipDigits, ` ${ui.precipSpoken}`)}`;
+  }
   if (metric === 'wind') {
     const direction = cardinalName(block.direction) ?? block.directionText;
     const from = direction ? ` from the ${direction}` : '';
-    return `${WEEKDAY_SHORT.format(dateObject(day.date))} ${formatValue(block.avg, 0, ' kilometres per hour')}${from}`;
+    return `${WEEKDAY_SHORT.format(dateObject(day.date))} ${formatValue(block.avg, 0, ` ${ui.windSpoken}`)}${from}`;
   }
   return `${WEEKDAY_SHORT.format(dateObject(day.date))} ${formatValue(block.avg, 0, ' degrees')}`;
 }
@@ -1580,7 +1671,8 @@ function renderChart(daily, today, metric = state.chartMetric) {
       y: dims.top - 10,
       'text-anchor': 'start',
     });
-    unit.textContent = metric === 'precip' ? 'mm' : 'km/h';
+    const ui = unitInfo();
+    unit.textContent = metric === 'precip' ? ui.precip : ui.wind;
     svg.append(unit);
   }
 
@@ -1745,6 +1837,7 @@ function renderChart(daily, today, metric = state.chartMetric) {
 }
 
 function renderDailyTable(daily, today) {
+  const ui = unitInfo();
   dom.dailyBody.replaceChildren();
   dom.dailyTable.hidden = false;
   dom.forecastEmpty.hidden = true;
@@ -1816,7 +1909,7 @@ function renderDailyTable(daily, today) {
     const windCell = elem('td', { className: 'metric-cell' }, [
       elem('div', { className: 'metric-main' }, [
         document.createTextNode(formatNumber(day.wind.avg, 0)),
-        elem('small', { text: 'km/h' }),
+        elem('small', { text: ui.wind }),
       ]),
       windMeta,
     ]);
@@ -1834,12 +1927,12 @@ function renderDailyTable(daily, today) {
 
     const precipCell = elem('td', { className: 'metric-cell' }, [
       elem('div', { className: 'metric-main' }, [
-        document.createTextNode(formatNumber(day.precip.avg, 1)),
-        elem('small', { text: 'mm' }),
+        document.createTextNode(formatNumber(day.precip.avg, ui.precipDigits)),
+        elem('small', { text: ui.precip }),
       ]),
       elem('div', {
         className: 'metric-range',
-        text: `${formatNumber(day.precip.min, 1)}–${formatNumber(day.precip.max, 1)}`,
+        text: `${formatNumber(day.precip.min, ui.precipDigits)}–${formatNumber(day.precip.max, ui.precipDigits)}`,
       }),
     ]);
 
@@ -1856,6 +1949,105 @@ function renderDailyTable(daily, today) {
     tr.append(dayCell, tempCell, windCell, humidityCell, precipCell, sourceCell);
     dom.dailyBody.append(tr);
   }
+}
+
+function renderExtras(day, forecast) {
+  const extras = day?.extras;
+  if (!extras || typeof extras !== 'object') {
+    dom.extrasCard.hidden = true;
+    dom.extrasGrid.replaceChildren();
+    return;
+  }
+
+  const ui = unitInfo();
+  const tiles = [];
+  const addTile = (label, value, unit = '', sub = '', title = '') => {
+    if (value === null || value === undefined || value === '–') return;
+    const valueNode = elem('p', { className: 'extra-value' });
+    valueNode.append(document.createTextNode(String(value)));
+    if (unit) valueNode.append(elem('small', { text: unit }));
+    tiles.push(
+      elem(
+        'article',
+        { className: 'extra-tile', attrs: title ? { title } : {} },
+        [
+          elem('p', { className: 'extra-label', text: label }),
+          valueNode,
+          sub ? elem('p', { className: 'extra-sub', text: sub }) : null,
+        ],
+      ),
+    );
+  };
+  const rangeTextFor = (block, digits, unit) => {
+    if (!block || !isFiniteNumber(block.min) || !isFiniteNumber(block.max)) return '';
+    return `Range ${formatNumber(block.min, digits)}–${formatNumber(block.max, digits)} ${unit}`.trim();
+  };
+  const addBlockTile = (label, block, { digits = 0, unit = '', valueKey = 'avg', title = '' } = {}) => {
+    if (!block || !isFiniteNumber(block[valueKey])) return;
+    const sub =
+      valueKey === 'avg'
+        ? rangeTextFor(block, digits, unit)
+        : `Average ${formatNumber(block.avg, digits)} ${unit}`.trim();
+    addTile(label, formatNumber(block[valueKey], digits), unit, sub, title);
+  };
+
+  addBlockTile('Peak gust', extras.gust, {
+    digits: 0,
+    unit: ui.wind,
+    valueKey: 'max',
+    title: 'Highest wind gust reported by the consensus sources',
+  });
+  addBlockTile('Precip chance', extras.precipProbability, {
+    digits: 0,
+    unit: '%',
+    valueKey: 'max',
+    title: 'Peak hourly precipitation probability across the day (not a consensus confidence score)',
+  });
+  addBlockTile('Pressure', extras.pressure, {
+    digits: ui.pressureDigits,
+    unit: ui.pressure,
+  });
+  addBlockTile('Cloud cover', extras.cloudCover, { digits: 0, unit: '%' });
+  addBlockTile('Visibility', extras.visibility, {
+    digits: ui.visibilityDigits,
+    unit: ui.visibility,
+  });
+  addBlockTile('Wave height', extras.waveHeight, {
+    digits: ui.waveHeightDigits,
+    unit: ui.waveHeight,
+  });
+  addBlockTile('Wave period', extras.wavePeriod, { digits: 1, unit: 's' });
+  if (extras.waveDirection && isFiniteNumber(extras.waveDirection.mean)) {
+    addTile(
+      'Wave direction',
+      extras.waveDirection.text ?? cardinalName(extras.waveDirection.mean) ?? '–',
+      '',
+      `${Math.round(extras.waveDirection.mean)}°`,
+    );
+  }
+  addBlockTile('Sea surface', extras.seaSurfaceTemp, {
+    digits: 1,
+    unit: ui.temp,
+  });
+  addBlockTile('Current', extras.currentSpeed, {
+    digits: 1,
+    unit: ui.wind,
+  });
+  if (extras.currentDirection && isFiniteNumber(extras.currentDirection.mean)) {
+    addTile(
+      'Current direction',
+      extras.currentDirection.text ?? cardinalName(extras.currentDirection.mean) ?? '–',
+      '',
+      `${Math.round(extras.currentDirection.mean)}°`,
+    );
+  }
+
+  dom.extrasCard.hidden = tiles.length === 0;
+  dom.extrasGrid.replaceChildren(...tiles);
+  dom.extrasNote.textContent =
+    day.date === forecast.today
+      ? 'Today across reporting sources'
+      : `Selected day · ${longDateLabel(day.date)}`;
 }
 
 function renderBreakdown(forecast) {
@@ -1877,7 +2069,7 @@ function renderBreakdown(forecast) {
   const table = elem('table', { className: 'breakdown-table' });
   const head = elem('thead');
   const headRow = elem('tr');
-  for (const label of ['Service', 'Status', 'Days', 'Today', 'Note']) {
+  for (const label of ['Service', 'Status', 'Days', 'Today', 'Attribution', 'Note']) {
     headRow.append(elem('th', { text: label, attrs: { scope: 'col' } }));
   }
   head.append(headRow);
@@ -1888,6 +2080,23 @@ function renderBreakdown(forecast) {
     const statusText = !source.ok ? 'Failed' : source.stale ? 'Cached' : 'Live';
     const todayDay = source.days?.find((day) => day.date === forecast.today);
     const note = source.error || source.note || '—';
+
+    const attributionCell = elem('td', { className: 'breakdown-note-cell' });
+    if (source.url) {
+      attributionCell.append(
+        elem('a', {
+          text: source.license || 'Source page',
+          attrs: {
+            href: source.url,
+            target: '_blank',
+            rel: 'noreferrer',
+            title: `Attribution: ${source.name}${source.license ? ` · ${source.license}` : ''}`,
+          },
+        }),
+      );
+    } else {
+      attributionCell.textContent = source.license || '—';
+    }
 
     const row = elem('tr');
     row.append(
@@ -1902,6 +2111,7 @@ function renderBreakdown(forecast) {
       elem('td', {
         text: todayDay && isFiniteNumber(todayDay.tMean) ? formatValue(todayDay.tMean, 0, '°') : '–',
       }),
+      attributionCell,
       elem('td', { className: 'breakdown-note-cell', text: note }),
     );
     body.append(row);
@@ -1915,6 +2125,32 @@ function renderBreakdown(forecast) {
       text: 'Every service counts once per day. Missing values are skipped for that metric, and cached rows reuse the last successful response.',
     }),
   );
+
+  const provenance = forecast.provenance;
+  if (provenance && typeof provenance === 'object' && !Array.isArray(provenance)) {
+    const labels = {
+      sources_requested: 'Sources requested',
+      sources_ok: 'Sources ok',
+      sources_failed: 'Sources failed',
+      consensus_method: 'Consensus method',
+      engine_version: 'Engine',
+    };
+    const parts = Object.entries(provenance)
+      .filter(([, value]) => value !== null && value !== undefined && value !== '')
+      .map(([key, value]) => {
+        const label = labels[key] ?? key.replace(/_/g, ' ');
+        const text = typeof value === 'string' ? value.replace(/_/g, ' ') : String(value);
+        return `${label}: ${text}`;
+      });
+    if (parts.length) {
+      dom.breakdownBody.append(
+        elem('p', {
+          className: 'breakdown-note provenance-note',
+          text: `Provenance · ${parts.join(' · ')}`,
+        }),
+      );
+    }
+  }
 }
 
 function renderForecast(forecast) {
@@ -1925,6 +2161,7 @@ function renderForecast(forecast) {
     showEmptyForecast('No service returned a usable forecast for these dates. Check source contributions below.');
   } else {
     renderHero(day, forecast);
+    renderExtras(day, forecast);
     renderChart(daily, forecast.today);
     renderDailyTable(daily, forecast.today);
   }
@@ -1942,6 +2179,18 @@ function renderForecast(forecast) {
   dom.updatedLine.textContent = time
     ? `Updated ${time} · ${forecast.location?.timezone || 'UTC'}`
     : '';
+}
+
+function setUnits(units) {
+  if (!['metric', 'imperial'].includes(units) || units === state.units) return;
+  state.units = units;
+  saveUnits(units);
+  renderUnitLabels();
+  if (state.forecast) {
+    state.forecast = null;
+    prepareSkeletons();
+  }
+  loadForecast();
 }
 
 async function loadForecast({ refresh = false } = {}) {
@@ -1966,6 +2215,7 @@ async function loadForecast({ refresh = false } = {}) {
       lat: String(state.location.lat),
       lon: String(state.location.lon),
       days: String(DAYS),
+      units: state.units,
     });
     if (refresh) params.set('refresh', '1');
     const forecast = await api(`/api/forecast?${params}`);
@@ -2012,6 +2262,10 @@ function wireEvents() {
 
   dom.themeBtn.addEventListener('click', () => {
     setTheme(dom.html.dataset.theme === 'dark' ? 'light' : 'dark', { persist: true });
+  });
+
+  dom.unitBtn.addEventListener('click', () => {
+    setUnits(state.units === 'imperial' ? 'metric' : 'imperial');
   });
 
   for (const button of dom.chartTabs.querySelectorAll('button')) {
@@ -2104,6 +2358,7 @@ function wireEvents() {
 
 async function boot() {
   setTheme(dom.html.dataset.theme || preferredTheme());
+  renderUnitLabels();
   wireEvents();
   setChartMetric(state.chartMetric, { persist: false });
   updateCatalogNote();

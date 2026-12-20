@@ -1,115 +1,142 @@
 # Avercast
 
-Avercast compares several free weather services for any place on Earth and shows one consensus forecast. Pick a location on the world map, search for a city, or use your current position. The main screen shows the average, lowest and highest forecast for temperature, wind, humidity and precipitation over the next seven days, and the 7-day chart can switch between temperature, precipitation, and wind strength with direction.
+Avercast compares several weather services for any place on Earth and shows one consensus forecast. Pick a location on the world map, search for a city, or use your current position. The main screen shows the average, lowest and highest forecast for temperature, wind, humidity and precipitation over the next seven days, plus extra consensus fields when the services report them. The 7-day chart switches between temperature, precipitation and wind strength with direction.
 
-No API keys are required.
+Both the web app and the Android app use the hosted **Weather Avenger Consensus API** by default:
+
+```text
+https://mvdvps.duckdns.org/weather
+```
+
+The API is developed in the sibling `../weather-avenger-API` repository. Local development on `http://localhost:3000` is still supported.
 
 ## Quick start
 
+The repository-root `.env` (gitignored) configures the hosted API and key. Copy `.env.example` if you need to recreate it:
+
 ```bash
+cp .env.example .env
+# edit .env and set WEATHER_API_URL / WEATHER_API_KEY
 npm install
 npm start
 ```
 
 Open <http://localhost:4173>.
 
-Node.js 20 or newer is recommended. For development with automatic restarts:
+The web server reads `.env` on the server side and keeps `WEATHER_API_KEY` out of the browser bundle. To run against a local Weather Avenger API instead, set `WEATHER_API_URL=http://localhost:3000` in `.env`:
 
 ```bash
-npm run dev
+cd ../weather-avenger-API
+npm install
+UPSTREAM_CONTACT_EMAIL=you@example.com npm start
 ```
+
+Then start Avercast with `npm start` or `npm run dev` (automatic restarts).
 
 ## What it does
 
-- **Location** — world map with pan/zoom and click-to-pick, place search, and browser geolocation. On first launch the app asks for your position and starts there; if you decline, Berlin is used as a fallback. A place you pick is remembered in `localStorage`, together with the theme.
-- **Chart switcher** — the 7-day ensemble chart toggles between temperature (line plus low–high band), precipitation (daily-total bars with the source range), and wind (mean-speed line, source range, and a direction arrow for every day). The last choice is remembered.
-- **Weather services menu** — a source list with enable/disable switches and delete confirmation. Add more services from a scanned catalog.
-- **Scraped catalog** — on startup the server reads the Weather section of the [public-apis](https://github.com/public-apis/public-apis) README and keeps the result for 24 hours. Supported services are matched by host and name. The *All scanned* tab shows every entry found, including services that have no adapter yet. If the scrape fails, a bundled list is used.
-- **Consensus forecast** — each enabled service counts once per day. Temperature and the other values are aggregated per calendar day in the location's timezone.
-- **Source contributions** — an expandable table shows which services reported, how many days each supplied, their status (live, cached or failed), and any adapter notes.
+- **Location** — world map with pan/zoom and click-to-pick, place search, and browser geolocation. Place search and reverse geocoding use the keyless Open-Meteo and BigDataCloud/Nominatim services.
+- **Metric / imperial toggle** — the `°C` / `°F` button in the top bar switches the whole app between metric (`°C`, `km/h`, `mm`, `hPa`, `km`, `m`) and imperial (`°F`, `mph`, `in`, `inHg`, `mi`, `ft`). The choice is remembered and is sent to the API as `units=metric` or `units=imperial`, so values come back in the requested unit system.
+- **Consensus forecast** — the app requests the Weather Avenger API’s hourly consensus with `include_raw=true`, groups the raw samples into local calendar days, and displays the daily average/low/high breakdown. `meta` and `provenance` are kept on the forecast response.
+- **Conditions & extras** — an additional card shows daily extras when reported: peak wind gust, precipitation probability, pressure, cloud cover, visibility, wave height/period/direction, sea-surface temperature, and current speed/direction (marine fields only where the models provide them).
+- **Chart switcher** — the 7-day ensemble chart toggles between temperature (line plus low–high band), precipitation (daily-total bars with source range), and wind (mean-speed line, source range, and a direction arrow for every day). The last choice is remembered.
+- **Weather services menu** — a source list with enable/disable switches and delete confirmation. Sources come from the Weather Avenger API, and only enabled source ids are sent to the API.
+- **Source contributions** — an expandable table shows which services reported, how many days each supplied, their status (live, cached or failed), license/attribution metadata, notes, and API provenance metadata.
+- **Footer attribution** — the app credits the Weather Avenger API and upstream services (MET Norway, NWS, DWD ICON and ECMWF IFS).
 
-### Included services
+### Sources provided by the API
 
-| Service | Coverage | Notes |
+| Source id | Service | Coverage |
 | --- | --- | --- |
-| Open-Meteo | 16 days | Default "best match" blend; keyless |
-| MET Norway | 10 days | Locationforecast; requires a descriptive `User-Agent` |
-| 7Timer! | 8 days (sliced to 7) | Wind and rain are coarse bands converted to midpoints |
-| wttr.in | 3 days | Compact JSON forecast |
-| Open-Meteo · ECMWF | 15 days | Optional extra model using the `ecmwf_ifs025` model |
-| Open-Meteo · ICON | 7 days | Optional extra model using DWD ICON |
+| `metno` | MET Norway Locationforecast | Global · 10 days |
+| `nws` | National Weather Service | United States · hourly |
+| `dwd` | DWD ICON | Global · 5 days |
+| `ecmwf` | ECMWF IFS | Global · 15 days |
 
-ECMWF and ICON are separate catalog entries that can be added, so their model output is counted as its own source rather than merged into the default Open-Meteo row.
+The Weather Avenger API can be configured to expose a different subset; the app’s menu is derived from the four source definitions above and passes the enabled ids through the API’s `sources` query parameter.
 
 ## How the numbers are combined
 
-For every day, across the services that returned a value:
+The Weather Avenger API computes the hourly multi-source consensus and spread. Avercast then aggregates the raw per-source samples into daily values for display:
 
-- **Temperature** — the average is the mean of each model's daily mean (`(low + high) / 2`). The low is the lowest daily low reported, and the high is the highest daily high. The "spread" shown in the hero card is the difference between the warmest and coolest model daily mean.
-- **Wind** — average of daily mean wind speeds, with the lowest and highest daily mean across services. The direction is the circular mean of each service's daily mean bearing, so 350° and 10° average to 0° rather than 180°; it is shown as a 16-point compass point. The arrow points where the wind is blowing to, while the label and tooltip give the direction it comes from. The spread is the widest deviation of any service from that mean, and services without a bearing are skipped for the direction only.
-- **Humidity** — average of daily mean relative humidity (daily values are averaged from hourly data where available).
-- **Precipitation** — average of daily totals, with the lowest and highest daily total.
+- **Temperature** — daily average temperature is the mean of each source’s daily mean, the low is the lowest daily low, the high is the highest daily high, and the spread is the difference between the warmest and coolest source daily mean.
+- **Wind** — average of daily mean wind speeds, with the lowest and highest daily mean across sources. The direction is the circular mean of each source’s daily mean bearing, so 350° and 10° average to 0° rather than 180°; it is shown as a 16-point compass point. The arrow points where the wind is blowing to, while the label and tooltip give the direction it comes from. The spread is the widest deviation of any source from that mean, and sources without a bearing are skipped for the direction only.
+- **Gusts** — daily peak gust is the maximum of the hourly gust blocks; the card also shows the average gust.
+- **Humidity, precipitation, pressure, cloud cover, visibility and marine fields** — daily averages are averaged from hourly consensus blocks, with daily lows/highs where available. Precipitation probability uses the peak hourly value and shows its daily average.
+- **Units** — metric API fields are converted to display units (`wind_ms` → km/h, `visibility_m` → km, etc.); imperial responses use `wind_mph`, `precipitation_in`, `pressure_inhg`, `visibility_mi`, `wave_height_ft`, etc.
 
-Missing values are ignored for that metric; a service is never invented as zero. Days without any service are dropped. Wind bearings are circular values and are averaged with unit vectors, not arithmetic means.
+Missing values are ignored for that metric; a source is never invented as zero. Days without any source are dropped. Wind bearings are circular values and are averaged with unit vectors, not arithmetic means.
 
 ## API
 
+The Express server exposes the Avercast UI contract and translates it to the Weather Avenger API:
+
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /api/health` | Service and source counts |
-| `GET /api/sources` | Sources in the menu |
-| `POST /api/sources` | Add a source: `{ "catalogId": "open-meteo-ecmwf" }` |
+| `GET /api/health` | Checks the Weather Avenger API and reports source counts |
+| `GET /api/sources` | Sources in the menu (`api-sources.json`) |
+| `POST /api/sources` | Add a source from the API source list: `{ "catalogId": "ecmwf" }` |
 | `PATCH /api/sources/:id` | Enable or disable: `{ "enabled": false }` |
 | `DELETE /api/sources/:id` | Remove a source |
-| `GET /api/catalog` | Scraped catalog, supported entries and all scanned rows |
-| `POST /api/catalog/refresh` | Force a fresh scrape |
-| `GET /api/forecast?lat=52.52&lon=13.405&days=7` | Aggregated forecast; add `refresh=1` to bypass caches |
+| `GET /api/catalog` | Supported Weather Avenger API sources |
+| `POST /api/catalog/refresh` | Refresh the catalog response |
+| `GET /api/forecast?lat=52.52&lon=13.405&days=7&units=metric` | Calls the Weather Avenger API (`/v1/consensus?include_raw=true`) and returns the daily forecast shape. `units` accepts `metric` or `imperial` (default `metric`). |
 | `GET /api/geocode?q=Lisbon` | Place search (Open-Meteo geocoding) |
 | `GET /api/reverse?lat=38.72&lon=-9.15` | Reverse geocoding (BigDataCloud, then Nominatim) |
 
-Forecasts are cached for 5 minutes, individual source responses for 15 minutes, and timezone lookups for 24 hours.
+Upstream Weather Avenger API calls use:
 
-Each `daily` entry contains `wind: { avg, min, max, direction, directionText, directionSpread, directionCount }`, where `direction` is the meteorological bearing in degrees (0 = north, the direction the wind comes from) and `directionText` is its 16-point compass label. `directionSpread` is the widest deviation between services, and `directionCount` is how many services reported a bearing.
+```text
+GET https://mvdvps.duckdns.org/weather/v1/consensus?lat=52.52&lon=13.405&hours=168&units=metric&sources=metno,ecmwf&include_raw=true
+```
+
+Each `daily` entry contains `wind: { avg, min, max, direction, directionText, directionSpread, directionCount }`, where `direction` is the meteorological bearing in degrees (0 = north, the direction the wind comes from) and `directionText` is its 16-point compass label. `extras` holds the additional daily blocks (`gust`, `precipProbability`, `pressure`, `cloudCover`, `visibility`, `waveHeight`, `wavePeriod`, `waveDirection`, `seaSurfaceTemp`, `currentSpeed`, `currentDirection`). The forecast response also carries `units`, `meta`, `provenance` and source attribution.
 
 ## Configuration
 
-Environment variables:
+Environment variables (loaded from the server-side `.env` when present):
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `PORT` | `4173` | HTTP port |
-| `DATA_DIR` | `./data` | Where the source list and scraped catalog are stored |
-| `CONTACT_EMAIL` | empty | If set, MET Norway requests send `Avercast/1.0 (contact: you@example.com)` as the User-Agent |
+| `PORT` | `4173` | Avercast web server port |
+| `WEATHER_API_URL` | `https://mvdvps.duckdns.org/weather` | Base URL of the Weather Avenger API |
+| `WEATHER_API_KEY` | empty | Optional API key sent as `X-API-Key`; kept server-side for web requests |
+| `DATA_DIR` | `./data` | Where the source menu (`api-sources.json`) is stored |
 
-Example:
+Example local development:
 
 ```bash
-CONTACT_EMAIL=you@example.com PORT=8080 npm start
+WEATHER_API_URL=http://localhost:3000 PORT=8080 npm start
 ```
+
+`.env` is gitignored. `.env.example` shows the expected variables.
 
 ## Project layout
 
 ```text
 server/
-  index.js          Express app and routes
-  scraper.js        public-apis scraper, catalog cache and fallback
-  store.js          Source menu persistence (data/sources.json)
-  forecast.js       Node wrapper around the shared forecast engine
+  index.js          Express app, static files and API bridge routes
+  config.js         .env loader, port and Weather Avenger API settings
 public/
   index.html        App shell and dialogs
-  app.js            UI controller
+  app.js            UI controller, unit toggle and extras rendering
   map.js            SVG world map (Natural Earth 110m data)
-  styles.css        Light/dark theme and responsive layout
-  local-api.js      In-app /api implementation for the Android build
-  lib/              Shared forecast engine: adapters, aggregation,
-                    wind bearings, geocoding, timezone, HTTP helpers and
-                    catalog parser
+  styles.css        Light/dark theme, extras tiles and responsive layout
+  remote-api.js     Android / native /api bridge to the Weather Avenger API
+  lib/
+    weather-api-bridge.js  Weather API client, metric/imperial transform and /api contract
+    aggregate.js, wind.js, time.js, numbers.js
+    geocode.js, timezone.js, http.js, cache.js
+    ...             Legacy local forecast modules kept for tests/reference
   data/             Natural Earth world.geojson
-android/            Capacitor Android project
-test/               node:test tests for aggregation and scraping
+android/            Capacitor Android project (generated API config is local/gitignored)
+scripts/
+  write-android-config.mjs  Writes .env API URL/key into the local Android asset
+  build-android.sh          Sync, build and install the debug APK
+test/               node:test tests for aggregation, API transform and bridge
 ```
 
-The frontend is plain HTML, CSS and ES modules; there is no build step. Express only serves static files and the JSON API. The same `public/lib` engine runs in both the server and the app.
+The frontend is plain HTML, CSS and ES modules; there is no build step. Express serves static files and proxies the app’s `/api/*` calls to the Weather Avenger API. `/weather-config.js` is an empty placeholder on the web and is overwritten only in the local Android asset directory.
 
 ## Tests
 
@@ -117,14 +144,28 @@ The frontend is plain HTML, CSS and ES modules; there is no build step. Express 
 npm test
 ```
 
-The tests cover the aggregation rules (including disagreement, missing values, date filtering and circular wind directions), the wind bearing helpers, and the public-apis Markdown scraper.
+The tests cover the aggregation rules (including disagreement, missing values, date filtering and circular wind directions), the wind bearing helpers, the public-apis Markdown scraper, the Weather Avenger API client/response transform, hosted URL defaults, imperial units, extras, and the bridge contract.
 
 ## Android app
 
-Avercast also has a Capacitor Android shell. The Android build uses the shared
-HTML/CSS/JavaScript UI and runs the forecast engine directly in the app, so the
-Node/Express server is not required on a phone. Weather and geocoding requests
-go directly to the public services through Capacitor's native HTTP bridge.
+Avercast also has a Capacitor Android shell. The Android build ships the same HTML/CSS/JavaScript UI, with `public/remote-api.js` handling `/api/*` inside the WebView and forwarding requests to the Weather Avenger API. The Node/Express server is not required on the phone, but the Weather Avenger API must be reachable from the device.
+
+### API configuration for Android
+
+`npm run android:sync` runs `cap sync android` and then `scripts/write-android-config.mjs`, which reads `.env` and writes a build-local asset:
+
+```text
+android/app/src/main/assets/public/weather-config.js
+```
+
+That generated file contains `AVERCAST_API_URL` (default `https://mvdvps.duckdns.org/weather`) and `AVERCAST_API_KEY` from `.env`. It is under the gitignored Android build assets, so the live key does not enter the web bundle or source control. Do not commit it.
+
+Without `.env`, the Android app falls back to the hosted API without a key. For local development, it can also fall back to:
+
+- Android emulator host machine: `http://10.0.2.2:3000`
+- Host machine via `adb reverse tcp:3000 tcp:3000`: `http://localhost:3000`
+
+Runtime overrides are also supported through `localStorage` keys `avercast-api-url` and `avercast-api-key` (or query parameters `api` / `apiKey`). Cleartext HTTP is enabled in the Android manifest and Capacitor config for those local/LAN endpoints.
 
 The slim local toolchain is installed under `~/Android`:
 
@@ -150,64 +191,10 @@ certificate so it can update an existing install):
 
 ```bash
 source scripts/android-env.sh
-npx cap sync android
+npm run android:sync
 (cd android && ./gradlew assembleRelease)
 cp android/app/build/outputs/apk/release/app-release.apk ~/Android/Avercast/Avercast-release.apk
 ```
 
 Use the release APK for normal installation and updates. It omits the debug
 flag but keeps the same certificate as the debug builds.
-
-To use the Android command-line tools manually in a terminal:
-
-```bash
-source scripts/android-env.sh
-adb devices
-npx cap sync android
-npm run android:build
-```
-
-The configured emulator is named `avercast`. Start it with:
-
-```bash
-source scripts/android-env.sh
-emulator -avd avercast
-```
-
-The package ID is `com.matthias.avercast`. These are sideload builds, not a
-Play Store release; a release signing key and app bundle can be added later if
-you decide to publish it.
-
-### Updating a sideloaded APK
-
-Android only replaces an existing app when the new APK has the same signing
-certificate and a version code that is not lower. The published debug and
-release APKs all use the same certificate, so updates normally install over
-each other. If the phone's package installer only says **App not installed**,
-get the exact reason over USB debugging:
-
-```bash
-source scripts/android-env.sh
-adb install -r ~/Android/Avercast/Avercast-release.apk
-```
-
-The command reports a specific error such as `INSTALL_FAILED_UPDATE_INCOMPATIBLE`
-(different signing key), `INSTALL_FAILED_VERSION_DOWNGRADE`, or
-`INSTALL_FAILED_INSUFFICIENT_STORAGE`. A signing-key mismatch can only be fixed
-by uninstalling the old copy once and installing the new APK; local settings
-will be lost. Also check the phone's Play Protect/Auto Blocker setting and make
-sure the APK finished downloading before installing.
-
-## Notes and limitations
-
-- These are model forecasts, not official warnings. Check a national weather service for alerts.
-- Free services can be slow, rate-limited or temporarily unavailable. Failed sources are excluded from the consensus and reported in *Source contributions*. A stale cached response may be reused instead of failing the whole forecast.
-- wttr.in only provides three days, so later days have one fewer source. 7Timer's wind and rain bands are approximations, and MET Norway precipitation late in its range is derived from six-hour totals.
-- Location coordinates are sent to the public weather and geocoding services used by the app. There is no account, tracking or server-side user database.
-- MET Norway asks clients to identify themselves; set `CONTACT_EMAIL` if you deploy this beyond local use.
-
-Map outline: [Natural Earth](https://www.naturalearthdata.com/). Weather data: Open-Meteo, MET Norway, 7Timer! and wttr.in, under their respective terms.
-
-## License
-
-MIT

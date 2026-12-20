@@ -7,9 +7,10 @@
     "test": "node --test",
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
-    "android:sync": "cap sync android",
+    "android:sync": "cap sync android && node scripts/write-android-config.mjs",
     "android:build": "cd android && ./gradlew assembleDebug",
-    "android:build:release": "cd android && ./gradlew assembleRelease"
+    "android:build:release": "cd android && ./gradlew assembleRelease",
+    "android:config": "node scripts/write-android-config.mjs"
   },
   "keywords": [],
   "author": "",

@@ -689,6 +689,30 @@ p {
   border-radius: 10px;
 }
 
+.unit-btn {
+  min-width: 40px;
+  height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.68rem;
+  font-weight: 760;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    transform 0.16s ease;
+}
+
+.unit-btn:hover {
+  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
 .theme-icon-moon {
   display: none;
 }
@@ -1096,6 +1120,61 @@ html[data-theme="dark"] .sky-orb {
   text-align: right;
   font-size: 0.69rem;
   color: var(--muted);
+}
+
+/* Extras */
+
+.extras-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 10px;
+  padding: 18px 26px 24px;
+}
+
+.extra-tile {
+  min-width: 0;
+  padding: 12px 13px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel-strong);
+}
+
+.extra-label {
+  margin: 0;
+  font-size: 0.63rem;
+  font-weight: 700;
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.extra-value {
+  margin: 5px 0 0;
+  font-size: 1.18rem;
+  font-weight: 730;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.extra-value small {
+  margin-left: 3px;
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--muted);
+}
+
+.extra-sub {
+  margin: 4px 0 0;
+  font-size: 0.64rem;
+  line-height: 1.4;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.extra-tile.is-empty .extra-value {
+  opacity: 0.35;
 }
 
 /* Chart */
@@ -2637,6 +2716,18 @@ dialog.dialog::backdrop {
   .top-actions .icon-btn {
     width: 32px;
     height: 32px;
+  }
+
+  .unit-btn {
+    min-width: 34px;
+    height: 32px;
+    padding: 0 6px;
+    font-size: 0.63rem;
+  }
+
+  .extras-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 14px 18px 20px;
   }
 
   .status-line {

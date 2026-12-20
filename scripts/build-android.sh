@@ -7,7 +7,7 @@ source "$ROOT/scripts/android-env.sh"
 
 cd "$ROOT"
 npm install
-npx cap sync android
+npm run android:sync
 (cd android && ./gradlew assembleDebug --no-daemon --console=plain)
 
 APK="$ROOT/android/app/build/outputs/apk/debug/app-debug.apk"

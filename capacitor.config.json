@@ -2,6 +2,9 @@
   "appId": "com.matthias.avercast",
   "appName": "Avercast",
   "webDir": "public",
+  "server": {
+    "cleartext": true
+  },
   "plugins": {
     "CapacitorHttp": {
       "enabled": true
