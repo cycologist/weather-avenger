@@ -6,7 +6,7 @@
     <title>Avercast — multi-source weather consensus</title>
     <meta
       name="description"
-      content="Avercast compares several free weather services for any place on Earth and shows the average, low and high forecast."
+      content="Avercast compares several free weather services for any place on Earth and shows a consensus forecast with low and high ranges."
     />
     <meta name="theme-color" content="#eef4fb" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
@@ -296,7 +296,7 @@
               <div class="chart-tooltip" id="chart-tooltip" hidden></div>
             </div>
             <p class="chart-note" id="chart-note">
-              The line is the mean of each source’s daily mean. The band spans the lowest low and highest high.
+              The line is the median of each source’s daily mean. The band spans the median daily low to median daily high.
             </p>
           </section>
 
@@ -306,7 +306,7 @@
                 <p class="section-kicker">Day by day</p>
                 <h2>Forecast detail</h2>
               </div>
-              <p class="card-note">Average · Low · High across sources</p>
+              <p class="card-note">Consensus · Low · High across sources</p>
             </div>
             <div class="table-scroll">
               <table class="daily-table" id="daily-table">

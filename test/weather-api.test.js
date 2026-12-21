@@ -166,10 +166,10 @@ test('converts hourly raw consensus samples into the daily UI forecast shape', (
   assert.equal(forecast.daily.length, 2);
 
   const first = forecast.daily[0];
-  // Daily mean temps: metno 12 C, ecmwf 14 C -> avg 13 C, range 10..16, spread 2.
+  // Daily mean temps: metno 12 C, ecmwf 14 C -> median avg 13 C; median daily low 11..16.
   assert.equal(first.temp.avg, 13);
-  assert.equal(first.temp.min, 10);
-  assert.equal(first.temp.max, 16);
+  assert.equal(first.temp.min, 11);
+  assert.equal(first.temp.max, 15);
   assert.equal(first.temp.disagreement, 2);
   // Precipitation totals: metno 2 mm, ecmwf 4 mm -> avg 3, min 2, max 4.
   assert.equal(first.precip.avg, 3);

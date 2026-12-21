@@ -1,6 +1,6 @@
 # Avercast
 
-Avercast compares several weather services for any place on Earth and shows one consensus forecast. Pick a location on the world map, search for a city, or use your current position. The main screen shows the average, lowest and highest forecast for temperature, wind, humidity and precipitation over the next seven days, plus extra consensus fields when the services report them. The 7-day chart switches between temperature, precipitation and wind strength with direction.
+Avercast compares several weather services for any place on Earth and shows one consensus forecast. Pick a location on the world map, search for a city, or use your current position. The main screen shows the consensus forecast with low and high ranges for temperature, wind, humidity and precipitation over the next seven days, plus extra consensus fields when the services report them. The 7-day chart switches between temperature, precipitation and wind strength with direction.
 
 Both the web app and the Android app use the hosted **Weather Avenger Consensus API** by default:
 
@@ -37,7 +37,7 @@ Then start Avercast with `npm start` or `npm run dev` (automatic restarts).
 
 - **Location** — world map with pan/zoom and click-to-pick, place search, and browser geolocation. Place search and reverse geocoding use the keyless Open-Meteo and BigDataCloud/Nominatim services.
 - **Metric / imperial toggle** — the `°C` / `°F` button in the top bar switches the whole app between metric (`°C`, `km/h`, `mm`, `hPa`, `km`, `m`) and imperial (`°F`, `mph`, `in`, `inHg`, `mi`, `ft`). The choice is remembered and is sent to the API as `units=metric` or `units=imperial`, so values come back in the requested unit system.
-- **Consensus forecast** — the app requests the Weather Avenger API’s hourly consensus with `include_raw=true`, groups the raw samples into local calendar days, and displays the daily average/low/high breakdown. `meta` and `provenance` are kept on the forecast response.
+- **Consensus forecast** — the app requests the Weather Avenger API’s hourly consensus with `include_raw=true`, groups the raw samples into local calendar days, and displays the daily consensus/low/high breakdown. `meta` and `provenance` are kept on the forecast response.
 - **Conditions & extras** — an additional card shows daily extras when reported: peak wind gust, precipitation probability, pressure, cloud cover, visibility, wave height/period/direction, sea-surface temperature, and current speed/direction (marine fields only where the models provide them).
 - **Chart switcher** — the 7-day ensemble chart toggles between temperature (line plus low–high band), precipitation (daily-total bars with source range), and wind (mean-speed line, source range, and a direction arrow for every day). The last choice is remembered.
 - **Weather services menu** — a source list with enable/disable switches and delete confirmation. Providers and metadata are discovered from the Weather Avenger API at runtime; a fresh menu enables every source the API reports. Changes to the API provider set are picked up on load, refresh, and forecast updates.
@@ -56,7 +56,7 @@ The current API configuration reports `metno`, `nws`, `brightsky`, `gfs`, `gefs`
 
 The Weather Avenger API computes the hourly multi-source consensus and spread. Avercast then aggregates the raw per-source samples into daily values for display:
 
-- **Temperature** — daily average temperature is the mean of each source’s daily mean, the low is the lowest daily low, the high is the highest daily high, and the spread is the difference between the warmest and coolest source daily mean.
+- **Temperature** — daily temperature is the median of each source’s daily mean, the low is the median of each source’s daily low, and the high is the median of each source’s daily high. The spread is still the difference between the warmest and coolest source daily mean. When only hourly consensus data is available, the API’s hourly median is used and the daily low/high come from the range of hourly medians.
 - **Wind** — average of daily mean wind speeds, with the lowest and highest daily mean across sources. The direction is the circular mean of each source’s daily mean bearing, so 350° and 10° average to 0° rather than 180°; it is shown as a 16-point compass point. The arrow points where the wind is blowing to, while the label and tooltip give the direction it comes from. The spread is the widest deviation of any source from that mean, and sources without a bearing are skipped for the direction only.
 - **Gusts** — daily peak gust is the maximum of the hourly gust blocks; the card also shows the average gust.
 - **Humidity, precipitation, pressure, cloud cover, visibility and marine fields** — daily averages are averaged from hourly consensus blocks, with daily lows/highs where available. Precipitation probability uses the peak hourly value and shows its daily average.

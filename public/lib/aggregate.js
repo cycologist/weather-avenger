@@ -1,4 +1,4 @@
-import { max, mean, min, round } from './numbers.js';
+import { max, mean, median, min, round } from './numbers.js';
 import { todayInZone } from './time.js';
 import { cardinal, directionSpread, meanDirection, normalizeDegrees } from './wind.js';
 
@@ -14,14 +14,14 @@ function tempBlock(days) {
   const means = days.map((day) => day.tMean).filter(Number.isFinite);
   const lows = days.map((day) => day.tMin).filter(Number.isFinite);
   const highs = days.map((day) => day.tMax).filter(Number.isFinite);
-  const average = mean(means);
+  const average = median(means);
   const disagreement =
     means.length > 1 ? Math.max(...means) - Math.min(...means) : null;
 
   return {
     avg: round(average, 1),
-    min: round(min(lows), 1),
-    max: round(max(highs), 1),
+    min: round(median(lows), 1),
+    max: round(median(highs), 1),
     disagreement: round(disagreement, 1),
   };
 }

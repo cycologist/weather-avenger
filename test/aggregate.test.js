@@ -36,7 +36,7 @@ function source(id, days, extra = {}) {
   };
 }
 
-test('aggregates temperature as mean of means with lowest low and highest high', () => {
+test('aggregates temperature with medians of lows, means and highs', () => {
   const today = todayInZone('Europe/Berlin');
   const dates = [0, 1, 2].map((offset) => dateAfter(today, offset));
 
@@ -60,7 +60,7 @@ test('aggregates temperature as mean of means with lowest low and highest high',
   assert.equal(result.daily.length, 3);
 
   const first = result.daily[0];
-  assert.deepEqual(first.temp, { avg: 7, min: 2, max: 12, disagreement: 2 });
+  assert.deepEqual(first.temp, { avg: 7, min: 3, max: 11, disagreement: 2 });
   assert.deepEqual(first.wind, {
     avg: 15,
     min: 10,
@@ -98,6 +98,27 @@ test('reports model disagreement and keeps per-day source counts', () => {
   assert.equal(result.sources.length, 3);
   assert.equal(result.sources[2].ok, false);
   assert.equal(result.sources[2].error, 'upstream timeout');
+});
+
+test('uses medians so a single outlier does not set the daily low or high', () => {
+  const today = todayInZone('UTC');
+  const result = aggregateForecast(
+    [
+      source('a', [day(today, { tMin: 5, tMax: 19, windMean: 5, humidity: 50, precip: 0 })]),
+      source('b', [day(today, { tMin: 6, tMax: 18, windMean: 5, humidity: 50, precip: 0 })]),
+      source('c', [day(today, { tMin: -6, tMax: 25, windMean: 5, humidity: 50, precip: 0 })]),
+      source('d', [day(today, { tMin: 4, tMax: 20, windMean: 5, humidity: 50, precip: 0 })]),
+      source('e', [day(today, { tMin: 7, tMax: 17, windMean: 5, humidity: 50, precip: 0 })]),
+    ],
+    { timezone: 'UTC', days: 1 },
+  );
+
+  assert.deepEqual(result.daily[0].temp, {
+    avg: 12,
+    min: 5,
+    max: 19,
+    disagreement: 2.5,
+  });
 });
 
 test('filters past dates, missing dates and caps the requested range', () => {

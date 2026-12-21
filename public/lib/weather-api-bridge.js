@@ -672,9 +672,10 @@ function forecastFromHourly(
 
     const temp = point[fields.temperature];
     if (temp && typeof temp === 'object') {
-      pushFinite(group.tempMeans, temp.mean);
-      pushFinite(group.tempMins, temp.min);
-      pushFinite(group.tempMaxs, temp.max);
+      const consensusTemp = isFiniteNumber(temp.median) ? temp.median : temp.mean;
+      pushFinite(group.tempMeans, consensusTemp);
+      pushFinite(group.tempMins, consensusTemp);
+      pushFinite(group.tempMaxs, consensusTemp);
       pushFinite(group.tempSpreads, temp.spread);
       if (isFiniteNumber(temp.sources_ok)) group.sourceCounts.push(temp.sources_ok);
     }

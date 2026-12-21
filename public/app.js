@@ -1245,7 +1245,7 @@ const CHART_METRICS = {
     title: '7-day temperature',
     empty: 'No temperature data to chart.',
     loading: 'Loading temperature chart…',
-    note: 'The line is the mean of each source’s daily mean. The band spans the lowest low and highest high.',
+    note: 'The line is the median of each source’s daily mean. The band spans the median daily low to median daily high.',
   },
   precip: {
     title: '7-day precipitation',
@@ -1297,8 +1297,8 @@ function renderChartLegend(metric = state.chartMetric) {
     );
   } else {
     dom.chartLegend.replaceChildren(
-      item('legend-line', 'Average'),
-      item('legend-band', 'Low–high range'),
+      item('legend-line', 'Median'),
+      item('legend-band', 'Median low–high'),
     );
   }
 }
@@ -1458,7 +1458,7 @@ function renderHero(day, forecast) {
   dom.heroDate.textContent = `${isToday ? 'Today' : WEEKDAY_LONG.format(dateObject(day.date))} · ${longDateLabel(day.date)}`;
   dom.heroTemp.textContent = formatNumber(day.temp.avg, 0);
   dom.heroTemp.classList.remove('is-empty');
-  dom.heroRange.textContent = `Low ${formatValue(day.temp.min, 0, '°')} · High ${formatValue(day.temp.max, 0, '°')} across ${day.sourceCount} ${day.sourceCount === 1 ? 'service' : 'services'}`;
+  dom.heroRange.textContent = `Median low ${formatValue(day.temp.min, 0, '°')} · median high ${formatValue(day.temp.max, 0, '°')} across ${day.sourceCount} ${day.sourceCount === 1 ? 'service' : 'services'}`;
 
   const disagreement = day.temp.disagreement;
   dom.confidenceChip.className = 'confidence-chip';
@@ -1475,7 +1475,7 @@ function renderHero(day, forecast) {
   } else {
     dom.confidenceChip.classList.add('wide');
     dom.confidenceText.textContent = `Wide spread · ±${formatNumber(disagreement, 1)}°`;
-    dom.confidenceChip.title = 'Daily means differ noticeably; treat the average with care.';
+    dom.confidenceChip.title = 'Daily means differ noticeably; treat the consensus with care.';
   }
 
   const ok = forecast.sources.filter((source) => source.ok).length;
@@ -1603,7 +1603,7 @@ function showChartTooltip(node, day, x, y, metric = state.chartMetric) {
     rows.push(
       elem('div', {
         className: 'tt-metric',
-        text: `Average ${formatValue(block.avg, 0, '°')} · Range ${formatValue(block.min, 0, '°')}–${formatValue(block.max, 0, '°')}`,
+        text: `Median ${formatValue(block.avg, 0, '°')} · Low–high ${formatValue(block.min, 0, '°')}–${formatValue(block.max, 0, '°')}`,
       }),
     );
   }

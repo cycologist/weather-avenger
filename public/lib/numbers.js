@@ -14,6 +14,14 @@ export function mean(values) {
   return usable.reduce((total, value) => total + value, 0) / usable.length;
 }
 
+export function median(values) {
+  const usable = values.filter(finite).sort((a, b) => a - b);
+  if (!usable.length) return null;
+  const middle = Math.floor(usable.length / 2);
+  if (usable.length % 2) return usable[middle];
+  return (usable[middle - 1] + usable[middle]) / 2;
+}
+
 export function min(values) {
   const usable = values.filter(finite);
   return usable.length ? Math.min(...usable) : null;
